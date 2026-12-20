@@ -73,6 +73,11 @@ export interface ModuleContext {
   log: Logger;
   /** Kaizen's data folder (where the database and notes live). */
   dataDir: string;
+  /**
+   * Call another module's procedure (server to server). Modules talk through procedures and
+   * events, never each other's tables.
+   */
+  invoke(moduleId: string, procedure: string, input?: unknown): Promise<unknown>;
   /** Register cleanup (close watchers, kill processes) to run on shutdown. */
   onDispose(fn: () => void | Promise<void>): void;
 }

@@ -4,6 +4,7 @@ import { createKernel, type Kernel } from '@kaizen/core';
 import { IPC, type InvokeResult } from '@kaizen/module-sdk';
 import projects from '@kaizen/projects/server';
 import notes from '@kaizen/notes/server';
+import changes from '@kaizen/changes/server';
 import { createDesktopModule, DEFAULT_HOTKEY } from './desktopModule';
 import { createHostServices } from './host';
 
@@ -120,7 +121,7 @@ if (!app.requestSingleInstanceLock()) {
       dataDir: app.getPath('userData'),
       appVersion: app.getVersion(),
       host: createHostServices(() => win),
-      modules: [createDesktopModule({ hotkeyRegistered: () => hotkeyRegistered }), projects, notes],
+      modules: [createDesktopModule({ hotkeyRegistered: () => hotkeyRegistered }), projects, notes, changes],
     });
     registerIpc(kernel);
 

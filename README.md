@@ -17,7 +17,7 @@ pnpm typecheck  # all packages
 pnpm build      # production bundles in apps/desktop/out
 ```
 
-Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g n` Notes · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note.
+Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g c` Changes · `g n` Notes · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note.
 
 Run a throwaway instance with its own data (it won't collide with your normal one):
 `KAIZEN_USER_DATA=/tmp/kaizen-scratch pnpm dev`
@@ -28,9 +28,11 @@ Run a throwaway instance with its own data (it won't collide with your normal on
 apps/desktop          Electron app: main (kernel + window/tray/hotkey), preload (bridge), renderer (shell UI)
 packages/core         Kernel: SQLite (node:sqlite), migrations, event bus, settings, module registry
 packages/module-sdk   The module contract: defineServerModule / defineClientModule, typed clients, extension points
-packages/ui           Shared React components (Button, Card, Tabs, useQuery, …)
+packages/ui           Shared React components (Button, Card, Tabs, useQuery, ErrorBoundary, …)
+packages/git          Read-only git (allow-listed commands) + diff/status parsers + GitHub PRs via `gh`
 modules/today         Today dashboard
 modules/projects      Projects: register repos, read-only git summary, project pages with tabs
+modules/changes       Read-only working tree, history, branches, diffs, PRs, and a daily review of your commits
 modules/notes         Notes, ADRs and Mermaid diagrams as markdown files, with full-text search
 ```
 
@@ -61,7 +63,7 @@ Modules extend each other through **extension points**. For example, Notes adds 
 extensions: [{ point: 'project.tab', id: 'architecture', title: 'Architecture', component: ArchitectureTab }]
 ```
 
-Existing points: `project.tab`, `project.overview`, `settings.section`. Server code gets Electron features (folder picker, Finder, browser, open in editor) through `ctx.host`, so modules never import Electron.
+Existing points: `project.tab`, `project.overview`, `settings.section`. Server halves can call each other with `ctx.invoke('projects', 'resolve', { id })`. Server code gets Electron features (folder picker, Finder, browser, open in editor) through `ctx.host`, so modules never import Electron.
 
 Notes live in `<data folder>/notes/<projectId | inbox>/*.md`. Edit them anywhere: Kaizen watches the folder.
 

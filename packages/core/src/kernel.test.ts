@@ -138,3 +138,19 @@ describe('migrations', () => {
     expect(() => runMigrations(db, 'mod', dup)).toThrow('duplicate migration id');
   });
 });
+
+describe('server-to-server calls', () => {
+  it('lets a module call another module through ctx.invoke', async () => {
+    const caller = defineServerModule({
+      id: 'caller',
+      name: 'Caller',
+      setup: (ctx) => ({
+        double: async () => 2 * ((await ctx.invoke('counter', 'get')) as number),
+      }),
+    });
+    const k = await kernel([counter, caller] as never);
+    await k.invoke('counter', 'add', { by: 21 });
+    expect(await k.invoke('caller', 'double')).toBe(42);
+    await k.close();
+  });
+});

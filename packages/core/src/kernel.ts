@@ -101,6 +101,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const loaded: ServerModule<string, any>[] = [];
   const disposers: { id: string; fn: () => void | Promise<void> }[] = [];
 
+  async function invoke(moduleId: string, procedure: string, input?: unknown): Promise<unknown> {
+    const procs = procedures.get(moduleId);
+    if (!procs) throw new Error(`Unknown module "${moduleId}"`);
+    if (!Object.hasOwn(procs, procedure) || typeof procs[procedure] !== 'function') {
+      throw new Error(`Unknown procedure "${moduleId}.${procedure}"`);
+    }
+    return await procs[procedure]!(input);
+  }
+
   const system = createSystemModule({
     dataDir: options.dataDir,
     appVersion: options.appVersion ?? '0.0.0',
@@ -125,6 +134,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
           emit: (type, payload) => bus.emit(mod.id, type, payload),
           on: (type, handler) => bus.on(type, handler),
         },
+        invoke,
         onDispose: (fn) => {
           disposers.push({ id: mod.id, fn });
         },
@@ -148,14 +158,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   return {
     db,
     modules: infos,
-    async invoke(moduleId, procedure, input) {
-      const procs = procedures.get(moduleId);
-      if (!procs) throw new Error(`Unknown module "${moduleId}"`);
-      if (!Object.hasOwn(procs, procedure) || typeof procs[procedure] !== 'function') {
-        throw new Error(`Unknown procedure "${moduleId}.${procedure}"`);
-      }
-      return await procs[procedure]!(input);
-    },
+    invoke,
     emit: (type, payload) => bus.emit('system', type, payload),
     on: (type, handler) => bus.on(type, handler),
     async close() {

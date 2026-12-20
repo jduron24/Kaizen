@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ShellContext, moduleClient, type ShellContextValue } from '@kaizen/module-sdk/client';
 import type { SystemModule } from '@kaizen/core';
+import { ErrorBoundary } from '@kaizen/ui';
 import { clientModules } from './modules';
-import { navigate, parsePath, usePath, currentPath } from './router';
+import { navigate, parsePath, usePath } from './router';
 import { NavRail } from './shell/NavRail';
 import { TopBar } from './shell/TopBar';
 import { CommandPalette } from './shell/CommandPalette';
@@ -12,7 +13,6 @@ import { useHotkeys } from './shell/useHotkeys';
 
 const system = moduleClient<SystemModule>('system');
 
-type CrumbEntry = { path: string; parts: string[] };
 
 export function App() {
   const path = usePath();
@@ -21,7 +21,8 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [crumbs, setCrumbState] = useState<Record<number, CrumbEntry>>({});
+  // Breadcrumbs by level; pages clear theirs on unmount, and pages remount when the module changes.
+  const [crumbs, setCrumbState] = useState<Record<number, string[]>>({});
   const toastId = useRef(0);
 
   // Restore the activity panel's state.
@@ -44,11 +45,10 @@ export function App() {
   }, []);
 
   const setCrumbs = useCallback<ShellContextValue['setCrumbs']>((level, parts) => {
-    const at = currentPath();
     setCrumbState((prev) => {
       const next = { ...prev };
-      if (parts) next[level] = { path: at, parts };
-      else if (next[level]?.path === at || !parts) delete next[level];
+      if (parts) next[level] = parts;
+      else delete next[level];
       return next;
     });
   }, []);
@@ -64,10 +64,8 @@ export function App() {
     [toast, setCrumbs],
   );
 
-  // The deepest breadcrumbs set for this route win.
-  const pageCrumbs = Object.entries(crumbs)
-    .filter(([, e]) => e.path === path)
-    .sort(([a], [b]) => Number(b) - Number(a))[0]?.[1].parts;
+  // The deepest breadcrumbs win.
+  const pageCrumbs = Object.entries(crumbs).sort(([a], [b]) => Number(b) - Number(a))[0]?.[1];
 
   const Page = active?.page;
 
@@ -85,7 +83,9 @@ export function App() {
           <NavRail modules={clientModules} activeId={active?.id} />
           <main className="min-w-0 flex-1 overflow-y-auto">
             {Page ? (
-              <Page key={moduleId} subpath={subpath} />
+              <ErrorBoundary label={active?.title ?? 'This page'} resetKey={path}>
+                <Page key={moduleId} subpath={subpath} />
+              </ErrorBoundary>
             ) : (
               <div className="p-8 text-sm text-muted">
                 Nothing lives at <code className="font-mono">{path}</code>.{' '}

@@ -1,5 +1,6 @@
 import { Sun } from 'lucide-react';
 import { defineClientModule, useShell, type ClientWidget } from '@kaizen/module-sdk/client';
+import { ErrorBoundary } from '@kaizen/ui';
 
 function greeting(now = new Date()): string {
   const h = now.getHours();
@@ -30,7 +31,9 @@ function TodayPage() {
             }`}
           >
             <h2 className="mb-3 text-xs font-medium uppercase tracking-wider text-muted">{w.title}</h2>
-            <w.component />
+            <ErrorBoundary label={w.title}>
+              <w.component />
+            </ErrorBoundary>
           </section>
         ))}
       </div>

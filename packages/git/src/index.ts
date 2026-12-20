@@ -1,0 +1,32 @@
+export { findBinary, run, ExecError, spawnPath } from './exec';
+export { git, tryGit, assertHash, assertRef, assertRelPath } from './git';
+export { repoRoot, summarize, webUrl, type GitSummary, type GitCommitBrief } from './summary';
+export {
+  parseDiff,
+  parseNumstat,
+  untrackedDiff,
+  unquote,
+  displayPath,
+  type FileDiff,
+  type Hunk,
+  type DiffLine,
+  type DiffLineType,
+  type FileStatus,
+} from './diff';
+export { parseStatus, type WorkingTreeStatus, type StatusEntry, type ChangeCode } from './status';
+export {
+  status,
+  workingDiff,
+  untrackedFileDiff,
+  log,
+  parseLog,
+  commitDetail,
+  branches,
+  userEmail,
+  localMidnight,
+  type Commit,
+  type CommitDetail,
+  type Branch,
+  type LogOptions,
+} from './repo';
+export { listPullRequests, pullRequest, type PullRequest, type PullRequestDetail } from './github';

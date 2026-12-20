@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 import { defineServerModule } from '@kaizen/module-sdk';
-import { repoRoot, summarize, type GitSummary } from './git';
+import { repoRoot, summarize, type GitSummary } from '@kaizen/git';
 
 export type ProjectStatus = 'active' | 'paused' | 'archived';
 const STATUSES: ProjectStatus[] = ['active', 'paused', 'archived'];
@@ -124,6 +124,12 @@ export default defineServerModule({
           )
           .all() as unknown as Row[];
         return rows.map(toProject);
+      },
+
+      /** Cheap lookup for other modules (no git calls). */
+      resolve({ id }: { id: string }): Pick<Project, 'id' | 'name' | 'path' | 'isGit'> {
+        const p = find(id);
+        return { id: p.id, name: p.name, path: p.path, isGit: p.isGit };
       },
 
       async get({ id }: { id: string }): Promise<ProjectDetail> {

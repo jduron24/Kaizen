@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKernel, type Kernel } from '@kaizen/core';
 import projects, { type Project, type ProjectDetail } from './server';
-import { webUrl } from './git';
 
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 let dir: string;
@@ -125,18 +124,5 @@ describe('projects', () => {
     expect(openInApp).toHaveBeenCalledWith(repo, 'Cursor');
     await call('openRemote', { id: p.id });
     expect(openExternal).toHaveBeenCalledWith('https://github.com/acme/web');
-  });
-});
-
-describe('webUrl', () => {
-  it.each([
-    ['git@github.com:acme/api.git', 'https://github.com/acme/api'],
-    ['https://github.com/acme/api.git', 'https://github.com/acme/api'],
-    ['https://user:token@gitlab.com/group/sub/api.git', 'https://gitlab.com/group/sub/api'],
-    ['ssh://git@bitbucket.org:22/team/api.git', 'https://bitbucket.org/team/api'],
-    ['/local/path/repo.git', null],
-    ['file:///tmp/repo', null],
-  ])('%s → %s', (remote, expected) => {
-    expect(webUrl(remote)).toBe(expected);
   });
 });

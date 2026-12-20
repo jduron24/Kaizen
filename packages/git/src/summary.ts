@@ -1,42 +1,11 @@
-import { execFile } from 'node:child_process';
-
-/**
- * Read-only git access. Only allow-listed subcommands run, and GIT_OPTIONAL_LOCKS=0
- * stops even `git status` from writing to the repo's index.
- */
-const READ_ONLY = new Set(['rev-parse', 'symbolic-ref', 'log', 'status', 'remote']);
-
-export function git(cwd: string, args: string[], timeoutMs = 4000): Promise<string> {
-  const sub = args[0];
-  if (!sub || !READ_ONLY.has(sub)) return Promise.reject(new Error(`git ${sub ?? ''} is not allowed`));
-  return new Promise((resolve, reject) => {
-    execFile(
-      'git',
-      ['-C', cwd, ...args],
-      {
-        timeout: timeoutMs,
-        maxBuffer: 4 * 1024 * 1024,
-        env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
-      },
-      (err, stdout) => (err ? reject(err) : resolve(stdout.trimEnd())),
-    );
-  });
-}
-
-async function tryGit(cwd: string, args: string[]): Promise<string | null> {
-  try {
-    return await git(cwd, args);
-  } catch {
-    return null;
-  }
-}
+import { git, tryGit } from './git';
 
 /** The repository's top-level folder, or null if `path` isn't inside a git work tree. */
 export async function repoRoot(path: string): Promise<string | null> {
   return tryGit(path, ['rev-parse', '--show-toplevel']);
 }
 
-export interface GitCommit {
+export interface GitCommitBrief {
   hash: string;
   subject: string;
   author: string;
@@ -46,7 +15,7 @@ export interface GitCommit {
 export interface GitSummary {
   /** Current branch, or null when HEAD is detached. */
   branch: string | null;
-  lastCommit: GitCommit | null;
+  lastCommit: GitCommitBrief | null;
   /** Number of changed/untracked files. */
   changes: number;
   remoteUrl: string | null;
@@ -61,7 +30,7 @@ export async function summarize(path: string): Promise<GitSummary | null> {
     tryGit(path, ['status', '--porcelain=v1']),
     tryGit(path, ['remote', 'get-url', 'origin']),
   ]);
-  let lastCommit: GitCommit | null = null;
+  let lastCommit: GitCommitBrief | null = null;
   if (log) {
     const [hash = '', subject = '', author = '', date = ''] = log.split('\x1f');
     lastCommit = { hash, subject, author, date };
@@ -99,3 +68,5 @@ export function webUrl(remote: string): string | null {
   const clean = repoPath.replace(/^\/+/, '').replace(/\.git$/, '').replace(/\/+$/, '');
   return clean ? `https://${host}/${clean}` : null;
 }
+
+export { git };

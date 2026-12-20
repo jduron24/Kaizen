@@ -3,6 +3,7 @@
  * Styling uses the shell's Tailwind theme tokens (bg, panel, raised, border, fg, muted, accent).
  */
 import {
+  Component,
   forwardRef,
   useCallback,
   useEffect,
@@ -10,6 +11,7 @@ import {
   useState,
   type ButtonHTMLAttributes,
   type ComponentType,
+  type ErrorInfo,
   type InputHTMLAttributes,
   type ReactNode,
   type SelectHTMLAttributes,
@@ -224,4 +226,43 @@ export function useQuery<T>(fn: () => Promise<T>, deps: unknown[]): Query<T> {
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   return { data, error, loading, reload, setData: setData as Query<T>['setData'] };
+}
+
+/**
+ * Contains a crash to one module's UI (a page, widget or tab) so the rest of Kaizen keeps working.
+ */
+export class ErrorBoundary extends Component<
+  { label: string; children: ReactNode; resetKey?: unknown },
+  { error: Error | null; resetKey?: unknown }
+> {
+  state: { error: Error | null; resetKey?: unknown } = { error: null, resetKey: this.props.resetKey };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(props: { resetKey?: unknown }, state: { error: Error | null; resetKey?: unknown }) {
+    // Navigating elsewhere (a new resetKey) clears the error.
+    return props.resetKey !== state.resetKey ? { error: null, resetKey: props.resetKey } : null;
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error(`[kaizen] ${this.props.label} crashed`, error, info.componentStack);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="m-4 rounded-lg border border-red-500/30 bg-red-500/5 p-4">
+        <p className="text-sm font-medium text-red-300">{this.props.label} hit an error</p>
+        <pre className="mt-2 select-text whitespace-pre-wrap font-mono text-[11px] text-red-300/70">{this.state.error.message}</pre>
+        <button
+          className="mt-3 text-xs text-accent hover:underline"
+          onClick={() => this.setState({ error: null })}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
 }

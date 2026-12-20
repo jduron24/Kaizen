@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     "./server": "./src/server.ts",
-    "./client": "./src/client.tsx"
+    "./client": "./src/client.tsx",
+    "./markdown": "./src/markdown.tsx",
+    "./api": "./src/api.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"

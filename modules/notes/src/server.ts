@@ -351,7 +351,8 @@ export default defineServerModule({
         projectId = null,
         type = 'note',
         title,
-      }: { projectId?: string | null; type?: NoteType; title?: string }): Promise<NoteSummary> {
+        body,
+      }: { projectId?: string | null; type?: NoteType; title?: string; body?: string }): Promise<NoteSummary> {
         if (!NOTE_TYPES.includes(type)) throw new Error('Invalid note type');
         const folder = folderFor(projectId);
         const now = new Date().toISOString();
@@ -370,7 +371,8 @@ export default defineServerModule({
           base = `adr-${String(meta.number).padStart(4, '0')}-${slugify(meta.title)}`;
         }
         const rel = await uniqueRel(folder, base);
-        await writeNote(meta, TEMPLATES[type], rel);
+        if (body !== undefined && (typeof body !== 'string' || body.length > 2_000_000)) throw new Error('Invalid body');
+        await writeNote(meta, body ?? TEMPLATES[type], rel);
         ctx.events.emit('note.created', { id: meta.id, title: meta.title, type });
         return toSummary(find(meta.id));
       },

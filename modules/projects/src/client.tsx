@@ -26,6 +26,7 @@ import {
   Button,
   Card,
   EmptyState,
+  ErrorBoundary,
   Input,
   Select,
   Spinner,
@@ -37,7 +38,7 @@ import {
 } from '@kaizen/ui';
 import type server from './server';
 import type { Project, ProjectDetail, ProjectStatus } from './server';
-import type { GitSummary } from './git';
+import type { GitSummary } from '@kaizen/git';
 
 export type { Project, ProjectDetail } from './server';
 
@@ -275,7 +276,9 @@ function OverviewTab({ project, onChange }: { project: ProjectDetail; onChange()
           </div>
         </Card>
         {cards.map((c) => (
-          <c.component key={c.id} project={project} />
+          <ErrorBoundary key={c.id} label={c.title}>
+            <c.component project={project} />
+          </ErrorBoundary>
         ))}
       </div>
 
@@ -396,7 +399,9 @@ function ProjectDetailView({ id, tabId, rest }: { id: string; tabId: string; res
 
       <Tabs tabs={tabs} active={active} onSelect={(t) => navigate(`/projects/${p.id}/${t}`)} />
       <div className="pt-5">
-        {Tab ? <Tab project={p} subpath={rest} /> : <OverviewTab project={p} onChange={q.reload} />}
+        <ErrorBoundary label={tabs.find((t) => t.id === active)!.title} resetKey={`${active}${rest}`}>
+          {Tab ? <Tab project={p} subpath={rest} /> : <OverviewTab project={p} onChange={q.reload} />}
+        </ErrorBoundary>
       </div>
     </div>
   );

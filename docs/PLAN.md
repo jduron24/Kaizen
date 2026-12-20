@@ -93,7 +93,7 @@ Rules:
 
 ## 5. Roadmap
 
-**Status:** Phases 0 and 1 are done (2026-12-20).
+**Status:** Phases 0–2 are done (2026-12-20).
 
 | Phase | Deliverable | "Done" means |
 |---|---|---|
@@ -114,3 +114,4 @@ See the conversation / decisions log below.
 - **2026-12-20:** Kaizen is a desktop app built with Electron, not a web app. The Node core runs in the main process, and the UI talks to it over typed IPC.
 - **2026-12-20 (Phase 0):** used `node:sqlite` (built into Electron 45 / Node 24) instead of better-sqlite3, plus plain SQL migrations for each module instead of Drizzle, so there are no native modules to rebuild. Drizzle can be added later if queries get complex. Typed IPC uses a small custom proxy (`moduleClient<typeof server>`) instead of electron-trpc.
 - **2026-12-20 (Phase 1):** notes are stored in Kaizen's data folder (`notes/<projectId | inbox>/*.md`), not inside your repos, so Kaizen never writes into a codebase. The folder decides the project, the frontmatter holds the id, title, type and ADR status, and SQLite is only a rebuildable search index (FTS5). A file watcher picks up edits made in other editors. Modules get Electron features (folder picker, Finder, browser, open in editor) through injected `HostServices`, and modules extend each other through extension points (`project.tab`, `project.overview`, `settings.section`).
+- **2026-12-20 (Phase 2):** read-only git lives in a shared `@kaizen/git` package. It allows only certain subcommands, refuses flags that write or run programs (`--output`, `--ext-diff`, and others), overrides git config that changes output, sets `GIT_OPTIONAL_LOCKS=0`, and validates refs, hashes and paths (no option injection, no symlink escapes). Pull requests come through the `gh` CLI and your existing login, with no tokens stored (the same rule as LLM access). The diff viewer is custom instead of Monaco: it's lighter and needs no web workers or CSP exceptions. Modules can call each other on the server (`ctx.invoke`), and every module page, widget and tab sits behind an error boundary so one module's crash can't take down the app.
