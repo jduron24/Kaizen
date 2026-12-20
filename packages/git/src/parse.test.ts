@@ -190,3 +190,23 @@ describe('webUrl', () => {
     expect(webUrl(remote)).toBe(expected);
   });
 });
+
+describe('formatDiff', () => {
+  it('round-trips through parseDiff', async () => {
+    const { formatDiff } = await import('./diff');
+    const src = ['diff --git a/x.ts b/x.ts', '--- a/x.ts', '+++ b/x.ts', '@@ -1,2 +1,2 @@', ' keep', '-old', '+new', ''].join('\n');
+    const { text, truncated } = formatDiff(parseDiff(src));
+    expect(truncated).toBe(false);
+    expect(parseDiff(text)[0]!.hunks[0]!.lines.map((l) => l.type)).toEqual(['context', 'del', 'add']);
+  });
+
+  it('truncates on a line boundary and says so', async () => {
+    const { formatDiff } = await import('./diff');
+    const lines = Array.from({ length: 500 }, (_, i) => `+line ${i}`);
+    const src = ['diff --git a/big b/big', '--- a/big', '+++ b/big', '@@ -0,0 +1,500 @@', ...lines].join('\n');
+    const { text, truncated } = formatDiff(parseDiff(src), 1000);
+    expect(truncated).toBe(true);
+    expect(text).toContain('diff truncated');
+    expect(text.split('\n').every((l) => !l.startsWith('+line') || /^\+line \d+$/.test(l))).toBe(true);
+  });
+});

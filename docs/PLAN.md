@@ -46,7 +46,7 @@ Kaizen is a **desktop app** (Electron), not a web app. Launching it opens its ow
 
 **Why this shape**
 - **Electron.** The core is Node: it needs the filesystem, git, child processes (the CLIs) and SQLite. Electron's main process runs all of that directly, so there's no separate server or sidecar. Tauri would be lighter (about 10 MB against about 150 MB) but would need the Node core bundled as a sidecar. For a personal tool, the simpler path wins.
-- **Desktop features from day one:** its own window and Dock icon, a menu bar/tray icon showing agent status, a global hotkey (e.g. ⌥Space) to bring Kaizen up, native notifications when an agent finishes or a reflection is due, and optional launch at login.
+- **Desktop features from day one:** its own window and Dock icon, a menu bar/tray icon showing agent status, a global hotkey (e.g. ⌥Space) to bring Kaizen up, native notifications when an agent finishes, and optional launch at login.
 - **Security:** the renderer has `contextIsolation` on and `nodeIntegration` off. The UI reaches the core only through a typed preload API, never through raw Node.
 - **SQLite + Markdown.** Structured data (projects, runs, usage, streaks) goes in SQLite (Node's built-in `node:sqlite`, so there are no native modules to rebuild) in the app's data folder. Notes are plain `.md` files on disk, so they stay portable and are easy to search with grep or keep in git.
 - **Tooling:** electron-vite for development (hot reload in the window) and electron-builder for packaging (signed `.dmg`, auto-update later).
@@ -64,7 +64,7 @@ export default defineModule({
   permissions: ["fs:read", "llm:invoke"],
 });
 ```
-Modules talk to each other only through the **event bus** (`agent.run.completed`, `git.commit.detected`, `reflection.saved`) and public APIs. That's what lets you rip one out, or lets someone else add one.
+Modules talk to each other only through the **event bus** (`agent.run.completed`, `git.commit.detected`, `llm.run.finished`) and public APIs. That's what lets you rip one out, or lets someone else add one.
 
 ### LLM access: subscriptions only
 Kaizen uses **no API keys**. It runs the official CLIs, which are already logged in with your subscriptions:
@@ -84,16 +84,14 @@ Rules:
 ## 4. Data model (first pass)
 - `projects` (id, name, path, remote_url, status, tags, pinned)
 - `notes` (id, project_id, type: note|adr|diagram, file_path, title, updated_at)
-- `llm_providers` (id, kind: claude-code|codex, cli_path, label, auth_status, last_checked), `model_profiles` (task → provider + model)
-- `llm_usage` (provider, model, run_count, duration, tokens if the CLI reports them, source_module, ts)
+- `llm_runs` (id, task, provider, model, project_id, prompt, context, status, result, tools used, tokens, duration). Provider status is detected live, not stored. Model profiles (task → provider + model) and the last-seen plan limits live in settings.
 - `agents` (id, name, system_prompt, model_profile, tools, mcp_servers)
 - `agent_runs` (id, agent_id, project_id, task, branch, status, diff_summary, duration)
-- `daily_entries` (date, intent, reflection, learned, energy, focus_minutes)
 - `events` (append-only log that powers insights later)
 
 ## 5. Roadmap
 
-**Status:** Phases 0–2 are done (2026-12-20).
+**Status:** Phases 0–3 are done (2026-12-20).
 
 | Phase | Deliverable | "Done" means |
 |---|---|---|
@@ -115,3 +113,4 @@ See the conversation / decisions log below.
 - **2026-12-20 (Phase 0):** used `node:sqlite` (built into Electron 45 / Node 24) instead of better-sqlite3, plus plain SQL migrations for each module instead of Drizzle, so there are no native modules to rebuild. Drizzle can be added later if queries get complex. Typed IPC uses a small custom proxy (`moduleClient<typeof server>`) instead of electron-trpc.
 - **2026-12-20 (Phase 1):** notes are stored in Kaizen's data folder (`notes/<projectId | inbox>/*.md`), not inside your repos, so Kaizen never writes into a codebase. The folder decides the project, the frontmatter holds the id, title, type and ADR status, and SQLite is only a rebuildable search index (FTS5). A file watcher picks up edits made in other editors. Modules get Electron features (folder picker, Finder, browser, open in editor) through injected `HostServices`, and modules extend each other through extension points (`project.tab`, `project.overview`, `settings.section`).
 - **2026-12-20 (Phase 2):** read-only git lives in a shared `@kaizen/git` package. It allows only certain subcommands, refuses flags that write or run programs (`--output`, `--ext-diff`, and others), overrides git config that changes output, sets `GIT_OPTIONAL_LOCKS=0`, and validates refs, hashes and paths (no option injection, no symlink escapes). Pull requests come through the `gh` CLI and your existing login, with no tokens stored (the same rule as LLM access). The diff viewer is custom instead of Monaco: it's lighter and needs no web workers or CSP exceptions. Modules can call each other on the server (`ctx.invoke`), and every module page, widget and tab sits behind an error boundary so one module's crash can't take down the app.
+- **2026-12-20 (Phase 3):** the LLM Hub drives the official CLIs in their non-interactive modes. Claude Code runs as `claude -p --output-format stream-json --safe-mode --no-session-persistence`, and Codex runs as `codex exec --json --sandbox read-only --ephemeral`. Both are normalized into one stream of events in `@kaizen/llm`. Prompts go in on stdin (never in argv), and API-key environment variables are removed before launch so every call bills your subscription. Model names are validated so they can't be read as flags. Within a project the model can only read (Claude: the Read/Grep/Glob tools; Codex: its read-only sandbox). With no project it runs in an empty scratch folder with no tools. Plan limits (5-hour / 7-day) come from Claude Code's `rate_limit_event`; Codex doesn't expose them. Streamed tokens use *ephemeral* events (`ctx.events.broadcast`), which are delivered live but never stored, and they carry offsets so a view opened halfway through a run stitches the text exactly. Changes links into the Hub by route (`/projects/<id>/ask/commit/<hash>`), not by import, so each module still works without the other. The Daily Kaizen phase was dropped from the roadmap.

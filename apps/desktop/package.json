@@ -15,6 +15,7 @@
     "@kaizen/changes": "workspace:*",
     "@kaizen/core": "workspace:*",
     "@kaizen/git": "workspace:*",
+    "@kaizen/llm-hub": "workspace:*",
     "@kaizen/module-sdk": "workspace:*",
     "@kaizen/notes": "workspace:*",
     "@kaizen/projects": "workspace:*",

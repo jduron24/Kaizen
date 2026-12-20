@@ -55,8 +55,8 @@ function WelcomeWidget() {
         never write code here.
       </p>
       <p className="text-muted">
-        Add a project (⌘K → "Add project…"), then capture notes, decisions and diagrams next to it. Changes, your
-        daily loop, the LLM hub and agents plug in here next.
+        Add a project (⌘K → "Add project…"), capture notes and decisions next to it, review your changes, and ask
+        Claude or Codex about any commit or diff from the project's Ask tab. Agents plug in here next.
       </p>
     </div>
   );

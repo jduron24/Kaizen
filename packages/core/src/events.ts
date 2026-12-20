@@ -3,6 +3,7 @@ import type { EventHandler, KaizenEvent, Logger } from '@kaizen/module-sdk';
 
 export interface EventBus {
   emit<T>(source: string, type: string, payload: T): KaizenEvent<T>;
+  broadcast<T>(source: string, type: string, payload: T): void;
   on(type: string, handler: EventHandler): () => void;
   recent(limit?: number): KaizenEvent[];
 }
@@ -44,6 +45,10 @@ export function createEventBus(db: DatabaseSync, log: Logger): EventBus {
       const event = { id: Number(lastInsertRowid), type, source, payload, ts };
       dispatch(event);
       return event;
+    },
+    broadcast(source, type, payload) {
+      if (!EVENT_TYPE.test(type)) throw new Error(`Invalid event type "${type}"`);
+      dispatch({ id: 0, type, source, payload, ts: new Date().toISOString(), ephemeral: true });
     },
     on(type, handler) {
       let set = handlers.get(type);

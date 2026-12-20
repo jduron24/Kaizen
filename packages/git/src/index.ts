@@ -5,6 +5,7 @@ export {
   parseDiff,
   parseNumstat,
   untrackedDiff,
+  formatDiff,
   unquote,
   displayPath,
   type FileDiff,

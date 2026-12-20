@@ -26,6 +26,8 @@ export interface KaizenEvent<T = unknown> {
   payload: T;
   /** ISO-8601 timestamp. */
   ts: string;
+  /** Not stored and not shown in Activity (e.g. streamed LLM tokens). `id` is 0. */
+  ephemeral?: true;
 }
 
 export type EventHandler = (event: KaizenEvent) => void;
@@ -33,6 +35,8 @@ export type EventHandler = (event: KaizenEvent) => void;
 export interface ModuleEvents {
   /** Emit an event. `source` is set to the emitting module's id automatically. */
   emit<T>(type: string, payload: T): KaizenEvent<T>;
+  /** Send a live-only event: delivered to subscribers and the UI, never stored. */
+  broadcast<T>(type: string, payload: T): void;
   /** Subscribe to one event type, or `*` for all. Returns an unsubscribe function. */
   on(type: string, handler: EventHandler): () => void;
 }

@@ -263,3 +263,48 @@ export function parseNumstat(text: string): FileDiff[] {
   }
   return out;
 }
+
+/**
+ * Render parsed diffs back to unified-diff text (e.g. to give an LLM as context).
+ * Stops at `maxChars` and says so, rather than cutting a line in half.
+ */
+export function formatDiff(files: FileDiff[], maxChars = 150_000): { text: string; truncated: boolean } {
+  const out: string[] = [];
+  let size = 0;
+  let truncated = false;
+  const push = (line: string) => {
+    if (size + line.length + 1 > maxChars) {
+      truncated = true;
+      return false;
+    }
+    out.push(line);
+    size += line.length + 1;
+    return true;
+  };
+  outer: for (const f of files) {
+    const a = f.oldPath ?? f.newPath ?? '';
+    const b = f.newPath ?? f.oldPath ?? '';
+    if (!push(`diff --git a/${a} b/${b}`)) break;
+    if (f.status === 'added') push('new file');
+    if (f.status === 'deleted') push('deleted file');
+    if (f.status === 'renamed') push(`rename from ${f.oldPath}\nrename to ${f.newPath}`);
+    if (f.binary) {
+      push('Binary file changed');
+      continue;
+    }
+    if (f.truncated && f.hunks.length === 0) {
+      push(`(diff too large to include: +${f.additions} -${f.deletions})`);
+      continue;
+    }
+    push(`--- ${f.oldPath ? `a/${f.oldPath}` : '/dev/null'}`);
+    push(`+++ ${f.newPath ? `b/${f.newPath}` : '/dev/null'}`);
+    for (const h of f.hunks) {
+      if (!push(h.header)) break outer;
+      for (const l of h.lines) {
+        if (!push(`${l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' '}${l.text}`)) break outer;
+      }
+    }
+  }
+  if (truncated) out.push(`\n[… diff truncated at ${maxChars.toLocaleString()} characters …]`);
+  return { text: out.join('\n'), truncated };
+}

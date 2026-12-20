@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { CheckCircle2, Copy, ExternalLink, GitBranch, GitPullRequest, NotebookPen, RefreshCw } from 'lucide-react';
+import { CheckCircle2, Copy, ExternalLink, GitBranch, GitPullRequest, NotebookPen, RefreshCw, Sparkles } from 'lucide-react';
 import { errorMessage, moduleClient, useShell } from '@kaizen/module-sdk/client';
 import { Badge, Button, EmptyState, Select, Spinner, relativeTime, useQuery } from '@kaizen/ui';
 import type { ProjectDetail } from '@kaizen/projects/client';
@@ -11,6 +11,20 @@ import { DiffModeToggle, DiffView, Stat, StatusLetter, diffSize, loadDiffMode, t
 
 export const changesApi = moduleClient<typeof server>('changes');
 const api = changesApi;
+
+/**
+ * "Ask AI" opens the LLM Hub's Ask tab with this as context. Changes doesn't depend on the
+ * hub: the button only shows when that module is loaded, and it talks to it by route.
+ */
+function AskAiButton({ project, target, label = 'Ask AI' }: { project: ProjectDetail; target: string; label?: string }) {
+  const { modules, navigate } = useShell();
+  if (!modules.some((m) => m.id === 'llm')) return null;
+  return (
+    <Button size="sm" icon={Sparkles} onClick={() => navigate(`/projects/${project.id}/ask/${target}`)}>
+      {label}
+    </Button>
+  );
+}
 
 const codeToStatus = (c: ChangeCode | null, untracked = false) =>
   untracked || c === 'added'
@@ -153,6 +167,7 @@ export function WorkingTreeView({ project, mode }: { project: ProjectDetail; mod
         )}
         <span className="text-xs text-muted">{entries.length} changed</span>
         <span className="ml-auto" />
+        {entries.length > 0 && <AskAiButton project={project} target="working" label="Review with AI" />}
         <Button variant="ghost" size="sm" icon={RefreshCw} title="Refresh" onClick={st.reload} />
       </Toolbar>
 
@@ -330,6 +345,7 @@ function CommitPanel({ project, hash, mode }: { project: ProjectDetail; hash: st
           </span>
           <RefBadges refs={c.refs} />
           <span className="ml-auto flex gap-2">
+            <AskAiButton project={project} target={`commit/${c.hash}`} />
             <Button size="sm" icon={NotebookPen} onClick={() => void reviewNote()}>
               Review note
             </Button>
@@ -478,9 +494,12 @@ function PrPanel({ project, number, mode }: { project: ProjectDetail; number: nu
           <h2 className="select-text text-base font-semibold text-fg">
             {pr.title} <span className="font-normal text-muted">#{pr.number}</span>
           </h2>
-          <Button size="sm" icon={ExternalLink} onClick={() => window.open(pr.url, '_blank')}>
-            GitHub
-          </Button>
+          <span className="flex shrink-0 gap-2">
+            <AskAiButton project={project} target={`pr/${pr.number}`} />
+            <Button size="sm" icon={ExternalLink} onClick={() => window.open(pr.url, '_blank')}>
+              GitHub
+            </Button>
+          </span>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
           <Badge tone={pr.state === 'OPEN' ? 'green' : pr.state === 'MERGED' ? 'blue' : 'muted'}>

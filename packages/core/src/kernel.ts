@@ -132,6 +132,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         settings: createSettings(db, mod.id),
         events: {
           emit: (type, payload) => bus.emit(mod.id, type, payload),
+          broadcast: (type, payload) => bus.broadcast(mod.id, type, payload),
           on: (type, handler) => bus.on(type, handler),
         },
         invoke,

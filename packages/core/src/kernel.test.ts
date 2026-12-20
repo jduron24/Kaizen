@@ -154,3 +154,20 @@ describe('server-to-server calls', () => {
     await k.close();
   });
 });
+
+describe('ephemeral events', () => {
+  it('delivers broadcasts live without storing them', async () => {
+    const streamer = defineServerModule({
+      id: 'streamer',
+      name: 'Streamer',
+      setup: (ctx) => ({ tick: () => ctx.events.broadcast('stream.delta', { text: 'hi' }) }),
+    });
+    const k = await kernel([streamer] as never);
+    const seen: KaizenEvent[] = [];
+    k.on('stream.delta', (e) => seen.push(e));
+    await k.invoke('streamer', 'tick');
+    expect(seen).toEqual([expect.objectContaining({ id: 0, ephemeral: true, source: 'streamer', payload: { text: 'hi' } })]);
+    expect(await k.invoke('system', 'recentEvents', 10)).toEqual([]);
+    await k.close();
+  });
+});

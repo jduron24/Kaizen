@@ -23,7 +23,10 @@ export function ActivityPanel() {
     return () => clearInterval(t);
   }, []);
 
-  useKaizenEvents((e) => setEvents((prev) => (prev.some((p) => p.id === e.id) ? prev : [e, ...prev].slice(0, 100))));
+  useKaizenEvents((e) => {
+    if (e.ephemeral) return; // live-only events (e.g. streamed tokens) aren't activity
+    setEvents((prev) => (prev.some((p) => p.id === e.id) ? prev : [e, ...prev].slice(0, 100)));
+  });
 
   return (
     <aside className="flex w-72 shrink-0 flex-col border-l border-border bg-panel">
