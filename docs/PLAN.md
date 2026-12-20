@@ -33,14 +33,14 @@ Kaizen is a **desktop app** (Electron), not a web app. Launching it opens its ow
 │  Shell: nav rail, command palette (⌘K), Today, module routes          │
 │  Module UIs (Projects, Notes, LLM Hub, Agents, Changes, ...)          │
 └───────────────▲───────────────────────────────────────────────────────┘
-                │ Typed IPC (contextBridge preload; electron-trpc)
+                │ Typed IPC (contextBridge preload + typed module clients)
 ┌───────────────┴──────── Main process: core (Node/TS) ─────────────────┐
 │  Window, tray/menu bar, global hotkey, notifications, open at login   │
 │  Module registry · Event bus · Job runner (agent runs)                │
 │  Git adapter (simple-git, read-only)                                  │
 │  LLM adapter: runs `claude -p` / `codex exec` (stream JSON)           │
 │  Agent runner: same CLIs, run in git worktrees                        │
-│  SQLite (better-sqlite3 + Drizzle) · MD files · no secrets stored     │
+│  SQLite (node:sqlite) · MD files · no secrets stored                  │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -48,7 +48,7 @@ Kaizen is a **desktop app** (Electron), not a web app. Launching it opens its ow
 - **Electron.** The core is Node: it needs the filesystem, git, child processes (the CLIs) and SQLite. Electron's main process runs all of that directly, so there's no separate server or sidecar. Tauri would be lighter (about 10 MB against about 150 MB) but would need the Node core bundled as a sidecar. For a personal tool, the simpler path wins.
 - **Desktop features from day one:** its own window and Dock icon, a menu bar/tray icon showing agent status, a global hotkey (e.g. ⌥Space) to bring Kaizen up, native notifications when an agent finishes or a reflection is due, and optional launch at login.
 - **Security:** the renderer has `contextIsolation` on and `nodeIntegration` off. The UI reaches the core only through a typed preload API, never through raw Node.
-- **SQLite + Markdown.** Structured data (projects, runs, usage, streaks) goes in SQLite in the app's data folder. Notes are plain `.md` files on disk, so they stay portable and are easy to search with grep or keep in git.
+- **SQLite + Markdown.** Structured data (projects, runs, usage, streaks) goes in SQLite (Node's built-in `node:sqlite`, so there are no native modules to rebuild) in the app's data folder. Notes are plain `.md` files on disk, so they stay portable and are easy to search with grep or keep in git.
 - **Tooling:** electron-vite for development (hot reload in the window) and electron-builder for packaging (signed `.dmg`, auto-update later).
 - **TypeScript monorepo** (pnpm workspaces): `apps/desktop` (main, preload, renderer), `packages/core`, `packages/module-sdk`, `modules/*`. The core stays free of Electron-specific code, so a hosted version stays possible later.
 
@@ -93,15 +93,16 @@ Rules:
 
 ## 5. Roadmap
 
+**Status:** Phase 0 is done (2026-12-20).
+
 | Phase | Deliverable | "Done" means |
 |---|---|---|
 | **0. Foundation** (≈1 wk) | Monorepo, Electron app (`pnpm dev` opens the Kaizen window), typed IPC, SQLite, module registry, app shell, ⌘K | The window opens on launch, and an empty module shows up in the nav and the palette |
 | **1. Projects + Notes** | Add repos, project pages, markdown notes/ADRs, Mermaid rendering | You'd use it daily for architecture notes |
 | **2. Changes (read-only git)** | Branch/status/commit list and diff viewer for each project, plus GitHub PRs | You can review your day's changes without opening the IDE |
-| **3. Daily Kaizen + Today** | Morning intent, evening reflection, streaks, dashboard widgets | It's the first screen you see every morning |
-| **4. LLM Hub** | Find the installed CLIs and check they're logged in, model profiles, run and usage tracking, "ask about this project/diff" | Every LLM call goes through your subscriptions, routed here |
-| **5. Agents** | Agent builder (Claude Code or Codex as the engine), runs in worktrees, live log stream, diff review → merge/discard | You hand off a real task and approve the output |
-| **6. Insight & sharing** | Commit and cycle-time insights, AI weekly review, signed `.dmg` + auto-update, global hotkey and tray polish, docs for module authors | Someone else can install it and write a module |
+| **3. LLM Hub** | Find the installed CLIs and check they're logged in, model profiles, run and usage tracking, "ask about this project/diff" | Every LLM call goes through your subscriptions, routed here |
+| **4. Agents** | Agent builder (Claude Code or Codex as the engine), runs in worktrees, live log stream, diff review → merge/discard | You hand off a real task and approve the output |
+| **5. Insight & sharing** | Commit and cycle-time insights, AI weekly review, signed `.dmg` + auto-update, global hotkey and tray polish, docs for module authors | Someone else can install it and write a module |
 
 Get each phase into your daily use before starting the next one; using it yourself is the real test.
 
@@ -111,3 +112,4 @@ See the conversation / decisions log below.
 ## 7. Decisions log
 - **2026-12-20:** LLM access uses Claude and ChatGPT/Codex subscriptions only, through their official CLIs. No API keys and no stored credentials.
 - **2026-12-20:** Kaizen is a desktop app built with Electron, not a web app. The Node core runs in the main process, and the UI talks to it over typed IPC.
+- **2026-12-20 (Phase 0):** used `node:sqlite` (built into Electron 45 / Node 24) instead of better-sqlite3, plus plain SQL migrations for each module instead of Drizzle, so there are no native modules to rebuild. Drizzle can be added later if queries get complex. Typed IPC uses a small custom proxy (`moduleClient<typeof server>`) instead of electron-trpc.

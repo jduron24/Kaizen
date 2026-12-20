@@ -1,0 +1,22 @@
+{
+  "name": "kaizen",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "A workbench for software engineers who want to get 1% better every day.",
+  "packageManager": "pnpm@12.4.2",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @kaizen/desktop dev",
+    "build": "pnpm --filter @kaizen/desktop build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,116 @@
+/**
+ * @kaizen/module-sdk: the contract every Kaizen module is built against.
+ *
+ * A module has up to two halves:
+ *  - a **server** half (this file) that runs in Electron's main process
+ *    with access to SQLite, the event bus, git and the LLM CLIs;
+ *  - a **client** half (`@kaizen/module-sdk/client`) that runs in the
+ *    sandboxed renderer and contributes UI: a page, widgets, ⌘K commands.
+ *
+ * The halves talk only through typed procedures (over IPC) and events.
+ */
+import type { DatabaseSync } from 'node:sqlite';
+
+/** A forward-only SQL migration owned by a module. `id` must never change once shipped. */
+export interface Migration {
+  id: string;
+  up: string;
+}
+
+export interface KaizenEvent<T = unknown> {
+  id: number;
+  /** Dotted name, e.g. `app.started`, `agent.run.completed`. */
+  type: string;
+  /** The id of the module that emitted it (`system` for the kernel). */
+  source: string;
+  payload: T;
+  /** ISO-8601 timestamp. */
+  ts: string;
+}
+
+export type EventHandler = (event: KaizenEvent) => void;
+
+export interface ModuleEvents {
+  /** Emit an event. `source` is set to the emitting module's id automatically. */
+  emit<T>(type: string, payload: T): KaizenEvent<T>;
+  /** Subscribe to one event type, or `*` for all. Returns an unsubscribe function. */
+  on(type: string, handler: EventHandler): () => void;
+}
+
+export interface ModuleSettings {
+  get<T>(key: string, fallback: T): T;
+  set<T>(key: string, value: T): void;
+}
+
+export interface Logger {
+  info(...args: unknown[]): void;
+  warn(...args: unknown[]): void;
+  error(...args: unknown[]): void;
+}
+
+export interface ModuleContext {
+  moduleId: string;
+  db: DatabaseSync;
+  events: ModuleEvents;
+  /** Key-value settings, namespaced to this module. */
+  settings: ModuleSettings;
+  log: Logger;
+  /** Kaizen's data folder (where the database and notes live). */
+  dataDir: string;
+}
+
+// Procedures are called from the renderer; their input/output must be structured-cloneable.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Procedure = (input: any) => unknown;
+export type Procedures = Record<string, Procedure>;
+
+export interface ServerModule<Id extends string = string, P extends Procedures = Procedures> {
+  /** Lowercase id, also the IPC namespace: `^[a-z][a-z0-9-]*$`. */
+  id: Id;
+  name: string;
+  description?: string;
+  migrations?: Migration[];
+  /** Runs once at startup, after migrations. Returns the module's procedures. */
+  setup(ctx: ModuleContext): P | Promise<P>;
+  /** Runs on shutdown. */
+  dispose?(): void | Promise<void>;
+}
+
+export function defineServerModule<const Id extends string, P extends Procedures>(
+  module: ServerModule<Id, P>,
+): ServerModule<Id, P> {
+  return module;
+}
+
+/** The procedures a server module exposes, as the renderer sees them (always async). */
+export type ClientProcedures<M> =
+  M extends ServerModule<string, infer P>
+    ? {
+        [K in keyof P]: P[K] extends (...args: infer A) => infer R
+          ? (...args: A) => Promise<Awaited<R>>
+          : never;
+      }
+    : never;
+
+/** Information about a loaded module, as reported by the kernel. */
+export interface ModuleInfo {
+  id: string;
+  name: string;
+  description?: string;
+  procedures: string[];
+}
+
+/** The bridge the preload script exposes on `window.kaizen`. */
+export interface KaizenBridge {
+  invoke(moduleId: string, procedure: string, input?: unknown): Promise<unknown>;
+  onEvent(handler: EventHandler): () => void;
+  platform: string;
+}
+
+/** What crosses the IPC boundary for every procedure call. */
+export type InvokeResult = { ok: true; data: unknown } | { ok: false; error: string };
+
+export const IPC = {
+  invoke: 'kaizen:invoke',
+  event: 'kaizen:event',
+} as const;

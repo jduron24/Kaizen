@@ -1,0 +1,144 @@
+import { join } from 'node:path';
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { createKernel, type Kernel } from '@kaizen/core';
+import { IPC, type InvokeResult } from '@kaizen/module-sdk';
+import { createDesktopModule, DEFAULT_HOTKEY } from './desktopModule';
+
+// Keep dev data separate from the real app's data.
+if (!app.isPackaged) app.setPath('userData', `${app.getPath('userData')}-dev`);
+
+let kernel: Kernel | null = null;
+let win: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let quitting = false;
+let hotkeyRegistered = false;
+
+const devUrl = process.env['ELECTRON_RENDERER_URL'];
+
+function createWindow(): BrowserWindow {
+  const w = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 960,
+    minHeight: 600,
+    show: false,
+    title: 'Kaizen',
+    backgroundColor: '#0b0d10',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 16, y: 14 },
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  w.once('ready-to-show', () => w.show());
+
+  // Closing the window hides it; Kaizen keeps running in the menu bar.
+  w.on('close', (e) => {
+    if (!quitting) {
+      e.preventDefault();
+      w.hide();
+    }
+  });
+
+  // Never navigate the app window away; open http(s) links in the browser.
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  w.webContents.on('will-navigate', (e, url) => {
+    if (devUrl && url.startsWith(devUrl)) return;
+    e.preventDefault();
+  });
+
+  if (devUrl) void w.loadURL(devUrl);
+  else void w.loadFile(join(__dirname, '../renderer/index.html'));
+  return w;
+}
+
+function showWindow() {
+  if (!win || win.isDestroyed()) win = createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function toggleWindow() {
+  if (win && win.isVisible() && win.isFocused()) win.hide();
+  else showWindow();
+}
+
+function createTray() {
+  tray = new Tray(nativeImage.createEmpty());
+  if (process.platform === 'darwin') tray.setTitle('改');
+  tray.setToolTip('Kaizen');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Show Kaizen', accelerator: DEFAULT_HOTKEY, click: showWindow },
+      { type: 'separator' },
+      { label: 'Quit Kaizen', role: 'quit' },
+    ]),
+  );
+}
+
+function registerIpc(k: Kernel) {
+  ipcMain.handle(IPC.invoke, async (event, req: unknown): Promise<InvokeResult> => {
+    // Only the app's own window may call into the kernel.
+    if (!win || event.sender !== win.webContents) return { ok: false, error: 'Forbidden' };
+    const { moduleId, procedure, input } = (req ?? {}) as Record<string, unknown>;
+    if (typeof moduleId !== 'string' || typeof procedure !== 'string') {
+      return { ok: false, error: 'Invalid request' };
+    }
+    try {
+      return { ok: true, data: await k.invoke(moduleId, procedure, input) };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  // Forward every kernel event to the renderer (activity panel, live widgets).
+  k.on('*', (e) => {
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.event, e);
+  });
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', showWindow);
+
+  void app.whenReady().then(async () => {
+    kernel = await createKernel({
+      dataDir: app.getPath('userData'),
+      appVersion: app.getVersion(),
+      modules: [createDesktopModule({ hotkeyRegistered: () => hotkeyRegistered })],
+    });
+    registerIpc(kernel);
+
+    win = createWindow();
+    createTray();
+    hotkeyRegistered = globalShortcut.register(DEFAULT_HOTKEY, toggleWindow);
+    if (!hotkeyRegistered) console.warn(`[kaizen] Could not register global hotkey ${DEFAULT_HOTKEY}`);
+
+    kernel.emit('app.started', { version: app.getVersion(), dev: !app.isPackaged });
+
+    app.on('activate', showWindow);
+  });
+
+  app.on('before-quit', () => {
+    quitting = true;
+  });
+
+  app.on('will-quit', (e) => {
+    globalShortcut.unregisterAll();
+    if (kernel) {
+      e.preventDefault();
+      const k = kernel;
+      kernel = null;
+      void k.close().finally(() => app.quit());
+    }
+  });
+}
