@@ -48,8 +48,24 @@ export interface Logger {
   error(...args: unknown[]): void;
 }
 
+/**
+ * Services the host application (the desktop shell) provides to modules.
+ * Keeps modules free of Electron imports, so they also run in tests or a future hosted build.
+ */
+export interface HostServices {
+  /** Ask the user to choose a folder. Resolves to `null` if they cancel. */
+  pickDirectory(opts?: { title?: string }): Promise<string | null>;
+  /** Reveal a file or folder in Finder / Explorer. */
+  revealPath(path: string): Promise<void>;
+  /** Open an http(s) URL in the default browser. */
+  openExternal(url: string): Promise<void>;
+  /** Open a folder in an app, e.g. your editor (`Visual Studio Code`, `Cursor`). */
+  openInApp(path: string, app: string): Promise<void>;
+}
+
 export interface ModuleContext {
   moduleId: string;
+  host: HostServices;
   db: DatabaseSync;
   events: ModuleEvents;
   /** Key-value settings, namespaced to this module. */
@@ -57,6 +73,8 @@ export interface ModuleContext {
   log: Logger;
   /** Kaizen's data folder (where the database and notes live). */
   dataDir: string;
+  /** Register cleanup (close watchers, kill processes) to run on shutdown. */
+  onDispose(fn: () => void | Promise<void>): void;
 }
 
 // Procedures are called from the renderer; their input/output must be structured-cloneable.

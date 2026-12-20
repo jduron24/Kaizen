@@ -1,0 +1,237 @@
+import { randomUUID } from 'node:crypto';
+import { realpath, stat } from 'node:fs/promises';
+import { basename, isAbsolute } from 'node:path';
+import { defineServerModule } from '@kaizen/module-sdk';
+import { repoRoot, summarize, type GitSummary } from './git';
+
+export type ProjectStatus = 'active' | 'paused' | 'archived';
+const STATUSES: ProjectStatus[] = ['active', 'paused', 'archived'];
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  description: string;
+  status: ProjectStatus;
+  tags: string[];
+  pinned: boolean;
+  isGit: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectDetail extends Project {
+  exists: boolean;
+  git: GitSummary | null;
+}
+
+interface Row {
+  id: string;
+  name: string;
+  path: string;
+  description: string;
+  status: ProjectStatus;
+  tags: string;
+  pinned: number;
+  is_git: number;
+  created_at: string;
+  updated_at: string;
+}
+
+const toProject = (r: Row): Project => ({
+  id: r.id,
+  name: r.name,
+  path: r.path,
+  description: r.description,
+  status: r.status,
+  tags: JSON.parse(r.tags) as string[],
+  pinned: r.pinned === 1,
+  isGit: r.is_git === 1,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+function text(value: unknown, field: string, max: number): string {
+  if (typeof value !== 'string') throw new Error(`${field} must be a string`);
+  const v = value.trim();
+  if (v.length > max) throw new Error(`${field} is too long (max ${max})`);
+  return v;
+}
+
+function cleanTags(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new Error('tags must be a list');
+  const tags = value.map((t) => text(t, 'tag', 40).toLowerCase()).filter(Boolean);
+  return [...new Set(tags)].slice(0, 20);
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export interface UpdateProjectInput {
+  id: string;
+  name?: string;
+  description?: string;
+  status?: ProjectStatus;
+  tags?: string[];
+  pinned?: boolean;
+}
+
+export default defineServerModule({
+  id: 'projects',
+  name: 'Projects',
+  description: 'The repos you work on.',
+  migrations: [
+    {
+      id: '001-projects',
+      up: `
+        CREATE TABLE projects (
+          id          TEXT PRIMARY KEY,
+          name        TEXT NOT NULL,
+          path        TEXT NOT NULL UNIQUE,
+          description TEXT NOT NULL DEFAULT '',
+          status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'archived')),
+          tags        TEXT NOT NULL DEFAULT '[]',
+          pinned      INTEGER NOT NULL DEFAULT 0,
+          is_git      INTEGER NOT NULL DEFAULT 0,
+          created_at  TEXT NOT NULL,
+          updated_at  TEXT NOT NULL
+        );
+      `,
+    },
+  ],
+  setup(ctx) {
+    const { db } = ctx;
+    const byId = db.prepare('SELECT * FROM projects WHERE id = ?');
+
+    function find(id: unknown): Project {
+      if (typeof id !== 'string') throw new Error('id must be a string');
+      const row = byId.get(id) as Row | undefined;
+      if (!row) throw new Error('Project not found');
+      return toProject(row);
+    }
+
+    const procedures = {
+      list({ includeArchived = true }: { includeArchived?: boolean } = {}): Project[] {
+        const rows = db
+          .prepare(
+            `SELECT * FROM projects ${includeArchived ? '' : "WHERE status != 'archived'"}
+             ORDER BY pinned DESC, CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, name COLLATE NOCASE`,
+          )
+          .all() as unknown as Row[];
+        return rows.map(toProject);
+      },
+
+      async get({ id }: { id: string }): Promise<ProjectDetail> {
+        const p = find(id);
+        const exists = await isDirectory(p.path);
+        return { ...p, exists, git: exists ? await summarize(p.path) : null };
+      },
+
+      /** Git summaries for many projects at once (branch, last commit, changes). */
+      async summaries({ ids }: { ids: string[] }): Promise<Record<string, GitSummary | null>> {
+        const projects = ids.slice(0, 200).map((id) => find(id));
+        const entries = await Promise.all(
+          projects.map(async (p) => [p.id, (await isDirectory(p.path)) ? await summarize(p.path) : null] as const),
+        );
+        return Object.fromEntries(entries);
+      },
+
+      async chooseFolder(): Promise<string | null> {
+        return ctx.host.pickDirectory({ title: 'Add a project folder' });
+      },
+
+      async add({ path, name }: { path: string; name?: string }): Promise<Project> {
+        const raw = text(path, 'path', 4096);
+        if (!isAbsolute(raw)) throw new Error('Path must be absolute');
+        if (!(await isDirectory(raw))) throw new Error(`Folder not found: ${raw}`);
+        let resolved = await realpath(raw);
+        const root = await repoRoot(resolved);
+        if (root) resolved = await realpath(root); // a subfolder of a repo adds the whole repo
+
+        const existing = db.prepare('SELECT id, name FROM projects WHERE path = ?').get(resolved) as
+          | { id: string; name: string }
+          | undefined;
+        if (existing) throw new Error(`"${existing.name}" is already in Kaizen`);
+
+        const now = new Date().toISOString();
+        const project: Project = {
+          id: randomUUID(),
+          name: name ? text(name, 'name', 120) || basename(resolved) : basename(resolved),
+          path: resolved,
+          description: '',
+          status: 'active',
+          tags: [],
+          pinned: false,
+          isGit: Boolean(root),
+          createdAt: now,
+          updatedAt: now,
+        };
+        db.prepare(
+          `INSERT INTO projects (id, name, path, is_git, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run(project.id, project.name, project.path, project.isGit ? 1 : 0, now, now);
+        ctx.events.emit('project.added', { id: project.id, name: project.name });
+        return project;
+      },
+
+      update(input: UpdateProjectInput): Project {
+        const p = find(input.id);
+        const next = { ...p };
+        if (input.name !== undefined) next.name = text(input.name, 'name', 120) || p.name;
+        if (input.description !== undefined) next.description = text(input.description, 'description', 4000);
+        if (input.status !== undefined) {
+          if (!STATUSES.includes(input.status)) throw new Error('Invalid status');
+          next.status = input.status;
+        }
+        if (input.tags !== undefined) next.tags = cleanTags(input.tags);
+        if (input.pinned !== undefined) next.pinned = Boolean(input.pinned);
+        next.updatedAt = new Date().toISOString();
+
+        db.prepare(
+          `UPDATE projects SET name = ?, description = ?, status = ?, tags = ?, pinned = ?, updated_at = ? WHERE id = ?`,
+        ).run(next.name, next.description, next.status, JSON.stringify(next.tags), next.pinned ? 1 : 0, next.updatedAt, p.id);
+        ctx.events.emit('project.updated', { id: p.id, name: next.name });
+        return next;
+      },
+
+      /** Removes the project from Kaizen only; files on disk are never touched. */
+      remove({ id }: { id: string }): true {
+        const p = find(id);
+        db.prepare('DELETE FROM projects WHERE id = ?').run(p.id);
+        ctx.events.emit('project.removed', { id: p.id, name: p.name });
+        return true;
+      },
+
+      async reveal({ id }: { id: string }) {
+        await ctx.host.revealPath(find(id).path);
+        return true as const;
+      },
+
+      async openInEditor({ id }: { id: string }) {
+        await ctx.host.openInApp(find(id).path, ctx.settings.get('editorApp', 'Visual Studio Code'));
+        return true as const;
+      },
+
+      async openRemote({ id }: { id: string }) {
+        const p = find(id);
+        const g = await summarize(p.path);
+        if (!g?.webUrl) throw new Error('This project has no web remote');
+        await ctx.host.openExternal(g.webUrl);
+        return true as const;
+      },
+
+      getEditorApp: () => ctx.settings.get('editorApp', 'Visual Studio Code'),
+      setEditorApp({ app }: { app: string }) {
+        const v = text(app, 'app', 100);
+        if (!v) throw new Error('Editor app name is required');
+        ctx.settings.set('editorApp', v);
+        return v;
+      },
+    };
+    return procedures;
+  },
+});

@@ -3,15 +3,16 @@ import type { ClientModule } from '@kaizen/module-sdk/client';
 
 interface Props {
   module?: ClientModule;
-  subpath: string;
+  /** Set by the page; falls back to just the module title. */
+  crumbs?: string[];
   onPalette(): void;
   activityOpen: boolean;
   onToggleActivity(): void;
 }
 
-export function TopBar({ module, subpath, onPalette, activityOpen, onToggleActivity }: Props) {
+export function TopBar({ module, crumbs: pageCrumbs, onPalette, activityOpen, onToggleActivity }: Props) {
   const isMac = window.kaizen.platform === 'darwin';
-  const crumbs = ['Kaizen', module?.title ?? '—', ...subpath.split('/').filter(Boolean).map(decodeURIComponent)];
+  const crumbs = ['Kaizen', module?.title ?? '—', ...(pageCrumbs ?? [])];
   return (
     <header
       className={`drag flex h-11 shrink-0 items-center justify-between border-b border-border bg-panel pr-3 ${
@@ -22,7 +23,7 @@ export function TopBar({ module, subpath, onPalette, activityOpen, onToggleActiv
         {crumbs.map((c, i) => (
           <li key={i} className="flex items-center gap-1.5">
             {i > 0 && <span className="text-border">/</span>}
-            <span className={i === crumbs.length - 1 ? 'text-fg' : 'text-muted'}>{c}</span>
+            <span className={`max-w-64 truncate ${i === crumbs.length - 1 ? 'text-fg' : 'text-muted'}`}>{c}</span>
           </li>
         ))}
       </ol>

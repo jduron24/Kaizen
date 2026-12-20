@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 export const HOME = '/today';
 
-function current(): string {
+export function currentPath(): string {
   const path = window.location.hash.replace(/^#/, '');
   return path.startsWith('/') && path.length > 1 ? path : HOME;
 }
@@ -13,7 +13,7 @@ function subscribe(cb: () => void) {
 }
 
 export function usePath(): string {
-  return useSyncExternalStore(subscribe, current);
+  return useSyncExternalStore(subscribe, currentPath);
 }
 
 export function navigate(path: string) {

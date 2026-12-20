@@ -12,6 +12,7 @@ declare global {
 
 export interface CommandContext {
   navigate(path: string): void;
+  toast(message: string, kind?: 'info' | 'error'): void;
 }
 
 export interface ClientCommand {
@@ -38,6 +39,22 @@ export interface PageProps {
   subpath: string;
 }
 
+/**
+ * A contribution to another module's extension point, e.g. a tab on the project page.
+ * The host module documents each point's id and the props its components receive.
+ */
+export interface ClientExtension {
+  /** Extension point id, e.g. `project.tab`. */
+  point: string;
+  id: string;
+  title: string;
+  /** Lower comes first. */
+  order?: number;
+  // Props depend on the extension point.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  component: ComponentType<any>;
+}
+
 export interface ClientModule {
   id: string;
   title: string;
@@ -47,6 +64,9 @@ export interface ClientModule {
   page?: ComponentType<PageProps>;
   widgets?: ClientWidget[];
   commands?: ClientCommand[];
+  /** Commands built when the palette opens, e.g. "Open project: payments-api". */
+  dynamicCommands?: () => Promise<ClientCommand[]>;
+  extensions?: ClientExtension[];
 }
 
 export function defineClientModule(module: ClientModule): ClientModule {
@@ -79,6 +99,10 @@ export function useKaizenEvents(handler: (event: KaizenEvent) => void): void {
 export interface ShellContextValue {
   modules: ClientModule[];
   navigate(path: string): void;
+  /** Show a short, temporary message. */
+  toast(message: string, kind?: 'info' | 'error'): void;
+  /** Set the top-bar breadcrumbs for the current route. The deepest `level` wins. */
+  setCrumbs(level: number, parts: string[] | null): void;
 }
 
 export const ShellContext = createContext<ShellContextValue | null>(null);
@@ -88,4 +112,29 @@ export function useShell(): ShellContextValue {
   const ctx = useContext(ShellContext);
   if (!ctx) throw new Error('useShell must be used inside the Kaizen shell');
   return ctx;
+}
+
+/** Every contribution to an extension point, in order. */
+export function useExtensions(point: string): ClientExtension[] {
+  const { modules } = useShell();
+  return modules
+    .flatMap((m) => m.extensions ?? [])
+    .filter((e) => e.point === point)
+    .sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+}
+
+/** Format an error from a failed procedure call for display. */
+export function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Set the breadcrumbs shown in the top bar while this component is mounted. */
+export function useCrumbs(parts: string[] | null, level = 1): void {
+  const { setCrumbs } = useShell();
+  const key = parts ? parts.join('\u0000') : null;
+  useEffect(() => {
+    setCrumbs(level, parts);
+    return () => setCrumbs(level, null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, level, setCrumbs]);
 }

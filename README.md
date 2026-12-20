@@ -17,15 +17,21 @@ pnpm typecheck  # all packages
 pnpm build      # production bundles in apps/desktop/out
 ```
 
-Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere.
+Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g n` Notes · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note.
+
+Run a throwaway instance with its own data (it won't collide with your normal one):
+`KAIZEN_USER_DATA=/tmp/kaizen-scratch pnpm dev`
 
 ## Layout
 
 ```
 apps/desktop          Electron app: main (kernel + window/tray/hotkey), preload (bridge), renderer (shell UI)
 packages/core         Kernel: SQLite (node:sqlite), migrations, event bus, settings, module registry
-packages/module-sdk   The module contract: defineServerModule / defineClientModule, typed clients
-modules/today         Today dashboard module
+packages/module-sdk   The module contract: defineServerModule / defineClientModule, typed clients, extension points
+packages/ui           Shared React components (Button, Card, Tabs, useQuery, …)
+modules/today         Today dashboard
+modules/projects      Projects: register repos, read-only git summary, project pages with tabs
+modules/notes         Notes, ADRs and Mermaid diagrams as markdown files, with full-text search
 ```
 
 ## Writing a module
@@ -48,5 +54,15 @@ import type server from './server';
 const api = moduleClient<typeof server>('notes'); // fully typed: api.list() → Promise<...>
 export default defineClientModule({ id: 'notes', title: 'Notes', icon: NotebookPen, nav: { order: 20, shortcut: 'n' }, page: NotesPage });
 ```
+
+Modules extend each other through **extension points**. For example, Notes adds the *Notes* and *Architecture* tabs to every project page:
+
+```ts
+extensions: [{ point: 'project.tab', id: 'architecture', title: 'Architecture', component: ArchitectureTab }]
+```
+
+Existing points: `project.tab`, `project.overview`, `settings.section`. Server code gets Electron features (folder picker, Finder, browser, open in editor) through `ctx.host`, so modules never import Electron.
+
+Notes live in `<data folder>/notes/<projectId | inbox>/*.md`. Edit them anywhere: Kaizen watches the folder.
 
 Register the server half in `apps/desktop/src/main/index.ts` and the client half in `apps/desktop/src/renderer/src/modules.ts`.

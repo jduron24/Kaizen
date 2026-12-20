@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type {
+  HostServices,
   KaizenEvent,
   Logger,
   Migration,
@@ -44,6 +45,8 @@ export interface KernelOptions {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   modules: readonly ServerModule<string, any>[];
   appVersion?: string;
+  /** Host services (folder picker, Finder, browser). Defaults to stubs that throw. */
+  host?: Partial<HostServices>;
   log?: Logger;
 }
 
@@ -73,8 +76,21 @@ function prefixed(log: Logger, prefix: string): Logger {
   };
 }
 
+function unavailable(name: string) {
+  return async () => {
+    throw new Error(`Host service "${name}" is not available`);
+  };
+}
+
 export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const log = options.log ?? consoleLogger;
+  const host: HostServices = {
+    pickDirectory: unavailable('pickDirectory'),
+    revealPath: unavailable('revealPath'),
+    openExternal: unavailable('openExternal'),
+    openInApp: unavailable('openInApp'),
+    ...options.host,
+  };
   const db = openDatabase(options.dbPath ?? `${options.dataDir}/kaizen.db`);
   runMigrations(db, 'core', coreMigrations);
   const bus = createEventBus(db, log);
@@ -83,6 +99,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const infos: ModuleInfo[] = [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const loaded: ServerModule<string, any>[] = [];
+  const disposers: { id: string; fn: () => void | Promise<void> }[] = [];
 
   const system = createSystemModule({
     dataDir: options.dataDir,
@@ -99,6 +116,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       runMigrations(db, mod.id, mod.migrations ?? []);
       const ctx: ModuleContext = {
         moduleId: mod.id,
+        host,
         db,
         dataDir: options.dataDir,
         log: prefixed(log, mod.id),
@@ -106,6 +124,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         events: {
           emit: (type, payload) => bus.emit(mod.id, type, payload),
           on: (type, handler) => bus.on(type, handler),
+        },
+        onDispose: (fn) => {
+          disposers.push({ id: mod.id, fn });
         },
       };
       const procs = (await mod.setup(ctx)) ?? {};
@@ -119,6 +140,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       });
     }
   } catch (err) {
+    for (const d of disposers.reverse()) await Promise.resolve(d.fn()).catch(() => {});
     db.close();
     throw err;
   }
@@ -137,6 +159,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     emit: (type, payload) => bus.emit('system', type, payload),
     on: (type, handler) => bus.on(type, handler),
     async close() {
+      for (const d of [...disposers].reverse()) {
+        try {
+          await d.fn();
+        } catch (err) {
+          log.error(`Module "${d.id}" cleanup failed`, err);
+        }
+      }
       for (const mod of [...loaded].reverse()) {
         try {
           await mod.dispose?.();

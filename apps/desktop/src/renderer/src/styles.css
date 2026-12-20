@@ -1,5 +1,7 @@
 @import 'tailwindcss';
+@plugin '@tailwindcss/typography';
 @source '../../../../../modules';
+@source '../../../../../packages/ui';
 
 @theme {
   --color-bg: #0b0d10;
@@ -74,4 +76,20 @@ body {
 [cmdk-item][data-selected='true'] {
   background: var(--color-raised);
   color: var(--color-fg);
+}
+
+textarea,
+input,
+.select-text {
+  user-select: text;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.toast-in {
+  animation: toast-in 160ms ease-out;
 }

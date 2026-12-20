@@ -93,7 +93,7 @@ Rules:
 
 ## 5. Roadmap
 
-**Status:** Phase 0 is done (2026-12-20).
+**Status:** Phases 0 and 1 are done (2026-12-20).
 
 | Phase | Deliverable | "Done" means |
 |---|---|---|
@@ -113,3 +113,4 @@ See the conversation / decisions log below.
 - **2026-12-20:** LLM access uses Claude and ChatGPT/Codex subscriptions only, through their official CLIs. No API keys and no stored credentials.
 - **2026-12-20:** Kaizen is a desktop app built with Electron, not a web app. The Node core runs in the main process, and the UI talks to it over typed IPC.
 - **2026-12-20 (Phase 0):** used `node:sqlite` (built into Electron 45 / Node 24) instead of better-sqlite3, plus plain SQL migrations for each module instead of Drizzle, so there are no native modules to rebuild. Drizzle can be added later if queries get complex. Typed IPC uses a small custom proxy (`moduleClient<typeof server>`) instead of electron-trpc.
+- **2026-12-20 (Phase 1):** notes are stored in Kaizen's data folder (`notes/<projectId | inbox>/*.md`), not inside your repos, so Kaizen never writes into a codebase. The folder decides the project, the frontmatter holds the id, title, type and ADR status, and SQLite is only a rebuildable search index (FTS5). A file watcher picks up edits made in other editors. Modules get Electron features (folder picker, Finder, browser, open in editor) through injected `HostServices`, and modules extend each other through extension points (`project.tab`, `project.overview`, `settings.section`).

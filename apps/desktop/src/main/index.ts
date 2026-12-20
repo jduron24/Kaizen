@@ -2,10 +2,15 @@ import { join } from 'node:path';
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import { createKernel, type Kernel } from '@kaizen/core';
 import { IPC, type InvokeResult } from '@kaizen/module-sdk';
+import projects from '@kaizen/projects/server';
+import notes from '@kaizen/notes/server';
 import { createDesktopModule, DEFAULT_HOTKEY } from './desktopModule';
+import { createHostServices } from './host';
 
-// Keep dev data separate from the real app's data.
-if (!app.isPackaged) app.setPath('userData', `${app.getPath('userData')}-dev`);
+// Keep dev data separate from the real app's data. KAIZEN_USER_DATA overrides it
+// (e.g. for a throwaway test instance; it also gets its own single-instance lock).
+if (process.env['KAIZEN_USER_DATA']) app.setPath('userData', process.env['KAIZEN_USER_DATA']);
+else if (!app.isPackaged) app.setPath('userData', `${app.getPath('userData')}-dev`);
 
 let kernel: Kernel | null = null;
 let win: BrowserWindow | null = null;
@@ -114,7 +119,8 @@ if (!app.requestSingleInstanceLock()) {
     kernel = await createKernel({
       dataDir: app.getPath('userData'),
       appVersion: app.getVersion(),
-      modules: [createDesktopModule({ hotkeyRegistered: () => hotkeyRegistered })],
+      host: createHostServices(() => win),
+      modules: [createDesktopModule({ hotkeyRegistered: () => hotkeyRegistered }), projects, notes],
     });
     registerIpc(kernel);
 

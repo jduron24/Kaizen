@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ShellContext, moduleClient } from '@kaizen/module-sdk/client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ShellContext, moduleClient, type ShellContextValue } from '@kaizen/module-sdk/client';
 import type { SystemModule } from '@kaizen/core';
 import { clientModules } from './modules';
-import { navigate, parsePath, usePath } from './router';
+import { navigate, parsePath, usePath, currentPath } from './router';
 import { NavRail } from './shell/NavRail';
 import { TopBar } from './shell/TopBar';
 import { CommandPalette } from './shell/CommandPalette';
 import { ActivityPanel } from './shell/ActivityPanel';
+import { Toasts, type Toast } from './shell/Toasts';
 import { useHotkeys } from './shell/useHotkeys';
 
 const system = moduleClient<SystemModule>('system');
+
+type CrumbEntry = { path: string; parts: string[] };
 
 export function App() {
   const path = usePath();
@@ -17,6 +20,9 @@ export function App() {
   const active = clientModules.find((m) => m.id === moduleId && m.page);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(true);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [crumbs, setCrumbState] = useState<Record<number, CrumbEntry>>({});
+  const toastId = useRef(0);
 
   // Restore the activity panel's state.
   useEffect(() => {
@@ -31,13 +37,38 @@ export function App() {
       return !open;
     });
 
+  const toast = useCallback<ShellContextValue['toast']>((message, kind = 'info') => {
+    const id = ++toastId.current;
+    setToasts((t) => [...t.slice(-3), { id, message, kind }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : 3000);
+  }, []);
+
+  const setCrumbs = useCallback<ShellContextValue['setCrumbs']>((level, parts) => {
+    const at = currentPath();
+    setCrumbState((prev) => {
+      const next = { ...prev };
+      if (parts) next[level] = { path: at, parts };
+      else if (next[level]?.path === at || !parts) delete next[level];
+      return next;
+    });
+  }, []);
+
   useHotkeys({
     modules: clientModules,
     onPalette: () => setPaletteOpen((o) => !o),
     onToggleActivity: toggleActivity,
   });
 
-  const shell = useMemo(() => ({ modules: clientModules, navigate }), []);
+  const shell = useMemo<ShellContextValue>(
+    () => ({ modules: clientModules, navigate, toast, setCrumbs }),
+    [toast, setCrumbs],
+  );
+
+  // The deepest breadcrumbs set for this route win.
+  const pageCrumbs = Object.entries(crumbs)
+    .filter(([, e]) => e.path === path)
+    .sort(([a], [b]) => Number(b) - Number(a))[0]?.[1].parts;
+
   const Page = active?.page;
 
   return (
@@ -45,7 +76,7 @@ export function App() {
       <div className="flex h-full flex-col">
         <TopBar
           module={active}
-          subpath={subpath}
+          crumbs={pageCrumbs}
           onPalette={() => setPaletteOpen(true)}
           activityOpen={activityOpen}
           onToggleActivity={toggleActivity}
@@ -54,7 +85,7 @@ export function App() {
           <NavRail modules={clientModules} activeId={active?.id} />
           <main className="min-w-0 flex-1 overflow-y-auto">
             {Page ? (
-              <Page subpath={subpath} />
+              <Page key={moduleId} subpath={subpath} />
             ) : (
               <div className="p-8 text-sm text-muted">
                 Nothing lives at <code className="font-mono">{path}</code>.{' '}
@@ -67,7 +98,8 @@ export function App() {
           {activityOpen && <ActivityPanel />}
         </div>
       </div>
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} modules={clientModules} />
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} modules={clientModules} toast={toast} />
+      <Toasts toasts={toasts} />
     </ShellContext.Provider>
   );
 }

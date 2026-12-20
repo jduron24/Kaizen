@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Settings } from 'lucide-react';
-import { defineClientModule, moduleClient } from '@kaizen/module-sdk/client';
+import { defineClientModule, moduleClient, useCrumbs, useExtensions } from '@kaizen/module-sdk/client';
 import type { SystemModule } from '@kaizen/core';
 import type { DesktopModule } from '../../../main/desktopModule';
 
@@ -20,6 +20,8 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function SettingsPage() {
+  const sections = useExtensions('settings.section');
+  useCrumbs([]);
   const [sys, setSys] = useState<SystemInfo | null>(null);
   const [dsk, setDsk] = useState<DesktopInfo | null>(null);
   const [login, setLogin] = useState(false);
@@ -53,6 +55,15 @@ function SettingsPage() {
           {dsk && !dsk.hotkeyRegistered && <span className="text-xs text-accent">(in use by another app)</span>}
         </Row>
       </section>
+
+      {sections.map((sec) => (
+        <section key={sec.id}>
+          <h2 className="mb-3 text-xs font-medium uppercase tracking-wider text-muted">{sec.title}</h2>
+          <div className="rounded-lg border border-border bg-panel px-4">
+            <sec.component />
+          </div>
+        </section>
+      ))}
 
       <section className="rounded-lg border border-border bg-panel px-4">
         <Row label="Version">{sys?.version ?? '…'}</Row>

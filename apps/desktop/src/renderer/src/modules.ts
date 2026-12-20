@@ -1,9 +1,11 @@
 import type { ClientModule } from '@kaizen/module-sdk/client';
 import today from '@kaizen/today/client';
+import projects from '@kaizen/projects/client';
+import notes from '@kaizen/notes/client';
 import settings from './builtins/settings';
 
 /**
  * Every client module loaded into the shell. Adding a module = adding it here
  * (and its server half to src/main). Nav, routes, widgets and ⌘K pick it up automatically.
  */
-export const clientModules: ClientModule[] = [today, settings];
+export const clientModules: ClientModule[] = [today, projects, notes, settings];

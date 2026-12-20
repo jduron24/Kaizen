@@ -52,8 +52,8 @@ function WelcomeWidget() {
         never write code here.
       </p>
       <p className="text-muted">
-        The foundation is running. Projects, notes, changes, your daily loop, the LLM hub and agents will plug in
-        here as modules.
+        Add a project (⌘K → "Add project…"), then capture notes, decisions and diagrams next to it. Changes, your
+        daily loop, the LLM hub and agents plug in here next.
       </p>
     </div>
   );

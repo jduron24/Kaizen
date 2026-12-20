@@ -14,13 +14,17 @@
   "dependencies": {
     "@kaizen/core": "workspace:*",
     "@kaizen/module-sdk": "workspace:*",
+    "@kaizen/notes": "workspace:*",
+    "@kaizen/projects": "workspace:*",
     "@kaizen/today": "workspace:*",
+    "@kaizen/ui": "workspace:*",
     "cmdk": "^1.1.1",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@tailwindcss/typography": "^0.5.20",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
