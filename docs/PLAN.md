@@ -1,0 +1,113 @@
+# Kaizen: Plan
+
+> A workbench for software engineers who want to get 1% better every day.
+> You command, review and reflect here. **You never write code here.**
+
+## 1. Product principles
+
+1. **No editor, ever.** Code can be *viewed* (diffs, files, commits) but never typed. Code gets written in your IDE or by agents. Kaizen is the cockpit, not the engine.
+2. **Flow first.** Every screen should answer "what should I do next?" Fewer clicks, a keyboard-driven command palette, one "Today" view.
+3. **Modular.** Every feature is a module behind one contract. You can turn modules off, and others can write new ones.
+4. **Local-first and private.** Your repos and notes stay on your machine. Kaizen never stores credentials: it uses the Claude Code and Codex CLIs you've already logged into with your subscriptions. Syncing or hosting comes later and is opt-in.
+
+
+## 2. Core modules
+
+| Module | What it does | Example actions |
+|---|---|---|
+| **Projects** | Register local repos and remotes; one home page per project | Add repo, set status, link GitHub, pin to Today |
+| **Notes & Architecture** | Markdown notes, architecture decision records (ADRs), Mermaid/diagram notes, all attached to a project | "Why did we pick Postgres?", system diagram, onboarding notes |
+| **LLM Hub** | Connect your **Claude (Pro/Max)** and **ChatGPT (Codex)** subscriptions through their official CLIs, check login status, choose a default model for each task, track runs and usage limits | Check Claude Code is logged in, choose Codex for reviews, see this week's runs |
+| **Agents** | Define agents (prompt + model + tools/MCP + scope) and run them on a project; they work in an isolated git worktree | "Write tests for module X" → you review the diff → approve or reject |
+| **Changes** | Read-only git view: working tree, branches, diffs, commits, PRs | Review a diff, leave a note on a commit, open a PR on GitHub |
+| **Today (dashboard)** | Widgets that modules provide, shown in one view | Active projects, pending agent diffs, today's intent, open PRs |
+
+Later modules: commit and productivity insights, a spaced-repetition learning deck, calendar integration, a team or shared mode, and a module marketplace.
+
+## 3. Architecture (recommended)
+
+Kaizen is a **desktop app** (Electron), not a web app. Launching it opens its own native window.
+
+```
+┌──────────── Renderer process: UI (React + Vite, TypeScript) ──────────┐
+│  Shell: nav rail, command palette (⌘K), Today, module routes          │
+│  Module UIs (Projects, Notes, LLM Hub, Agents, Changes, ...)          │
+└───────────────▲───────────────────────────────────────────────────────┘
+                │ Typed IPC (contextBridge preload; electron-trpc)
+┌───────────────┴──────── Main process: core (Node/TS) ─────────────────┐
+│  Window, tray/menu bar, global hotkey, notifications, open at login   │
+│  Module registry · Event bus · Job runner (agent runs)                │
+│  Git adapter (simple-git, read-only)                                  │
+│  LLM adapter: runs `claude -p` / `codex exec` (stream JSON)           │
+│  Agent runner: same CLIs, run in git worktrees                        │
+│  SQLite (better-sqlite3 + Drizzle) · MD files · no secrets stored     │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+**Why this shape**
+- **Electron.** The core is Node: it needs the filesystem, git, child processes (the CLIs) and SQLite. Electron's main process runs all of that directly, so there's no separate server or sidecar. Tauri would be lighter (about 10 MB against about 150 MB) but would need the Node core bundled as a sidecar. For a personal tool, the simpler path wins.
+- **Desktop features from day one:** its own window and Dock icon, a menu bar/tray icon showing agent status, a global hotkey (e.g. ⌥Space) to bring Kaizen up, native notifications when an agent finishes or a reflection is due, and optional launch at login.
+- **Security:** the renderer has `contextIsolation` on and `nodeIntegration` off. The UI reaches the core only through a typed preload API, never through raw Node.
+- **SQLite + Markdown.** Structured data (projects, runs, usage, streaks) goes in SQLite in the app's data folder. Notes are plain `.md` files on disk, so they stay portable and are easy to search with grep or keep in git.
+- **Tooling:** electron-vite for development (hot reload in the window) and electron-builder for packaging (signed `.dmg`, auto-update later).
+- **TypeScript monorepo** (pnpm workspaces): `apps/desktop` (main, preload, renderer), `packages/core`, `packages/module-sdk`, `modules/*`. The core stays free of Electron-specific code, so a hosted version stays possible later.
+
+### Module contract (what makes it modular)
+```ts
+export default defineModule({
+  id: "notes",
+  name: "Notes & Architecture",
+  migrations: [...],              // its own DB tables
+  server: { router, jobs, onEvent },   // API + background work
+  client: { routes, navItem, widgets, commands }, // UI + ⌘K actions
+  settings: schema,               // auto-rendered settings form
+  permissions: ["fs:read", "llm:invoke"],
+});
+```
+Modules talk to each other only through the **event bus** (`agent.run.completed`, `git.commit.detected`, `reflection.saved`) and public APIs. That's what lets you rip one out, or lets someone else add one.
+
+### LLM access: subscriptions only
+Kaizen uses **no API keys**. It runs the official CLIs, which are already logged in with your subscriptions:
+- **Claude Code** (Claude Pro/Max): `claude -p "<task>" --output-format stream-json`, run in the project's folder or worktree.
+- **Codex** (ChatGPT Plus/Pro): `codex exec --json "<task>"`, or the Codex TypeScript SDK, which wraps the CLI and uses its login.
+
+Rules:
+- Kaizen **never reads, copies or stores** the OAuth tokens. Logging in is a one-time step you do in a terminal (`claude` / `codex login`), and Kaizen only checks that the login is there. This keeps Kaizen within Anthropic's and OpenAI's terms: it calls the official binaries and never takes over the subscription login itself.
+- Anyone else who uses Kaizen installs and logs into their own CLIs.
+- Each provider sits behind a shared `LlmProvider` interface (`ask`, `runAgent`, `status`), so adding a new subscription CLI later means writing one more adapter.
+- What you give up: no dollar cost tracking (the plan limits apply instead), no embeddings or raw API parameters. If a later feature needs those, an API-key adapter can be added behind the same interface.
+
+### The "no coding" constraint in code
+- The diff and file viewers are read-only components, and no module receives a write-capable editor.
+- Agents are the only thing that writes code, and only inside a **separate git worktree/branch**. You review the result and either merge it or discard it.
+
+## 4. Data model (first pass)
+- `projects` (id, name, path, remote_url, status, tags, pinned)
+- `notes` (id, project_id, type: note|adr|diagram, file_path, title, updated_at)
+- `llm_providers` (id, kind: claude-code|codex, cli_path, label, auth_status, last_checked), `model_profiles` (task → provider + model)
+- `llm_usage` (provider, model, run_count, duration, tokens if the CLI reports them, source_module, ts)
+- `agents` (id, name, system_prompt, model_profile, tools, mcp_servers)
+- `agent_runs` (id, agent_id, project_id, task, branch, status, diff_summary, duration)
+- `daily_entries` (date, intent, reflection, learned, energy, focus_minutes)
+- `events` (append-only log that powers insights later)
+
+## 5. Roadmap
+
+| Phase | Deliverable | "Done" means |
+|---|---|---|
+| **0. Foundation** (≈1 wk) | Monorepo, Electron app (`pnpm dev` opens the Kaizen window), typed IPC, SQLite, module registry, app shell, ⌘K | The window opens on launch, and an empty module shows up in the nav and the palette |
+| **1. Projects + Notes** | Add repos, project pages, markdown notes/ADRs, Mermaid rendering | You'd use it daily for architecture notes |
+| **2. Changes (read-only git)** | Branch/status/commit list and diff viewer for each project, plus GitHub PRs | You can review your day's changes without opening the IDE |
+| **3. Daily Kaizen + Today** | Morning intent, evening reflection, streaks, dashboard widgets | It's the first screen you see every morning |
+| **4. LLM Hub** | Find the installed CLIs and check they're logged in, model profiles, run and usage tracking, "ask about this project/diff" | Every LLM call goes through your subscriptions, routed here |
+| **5. Agents** | Agent builder (Claude Code or Codex as the engine), runs in worktrees, live log stream, diff review → merge/discard | You hand off a real task and approve the output |
+| **6. Insight & sharing** | Commit and cycle-time insights, AI weekly review, signed `.dmg` + auto-update, global hotkey and tray polish, docs for module authors | Someone else can install it and write a module |
+
+Get each phase into your daily use before starting the next one; using it yourself is the real test.
+
+## 6. Open questions
+See the conversation / decisions log below.
+
+## 7. Decisions log
+- **2026-12-20:** LLM access uses Claude and ChatGPT/Codex subscriptions only, through their official CLIs. No API keys and no stored credentials.
+- **2026-12-20:** Kaizen is a desktop app built with Electron, not a web app. The Node core runs in the main process, and the UI talks to it over typed IPC.
