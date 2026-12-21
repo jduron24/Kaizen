@@ -2,7 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defineServerModule } from '@kaizen/module-sdk';
-import { PROVIDERS, providerStatus, runPrompt, type LimitWindow, type ProviderId, type ProviderStatus } from '@kaizen/llm';
+import {
+  PROVIDERS,
+  UsageUnsupportedError,
+  providerStatus,
+  readLimits,
+  runPrompt,
+  type LimitWindow,
+  type PlanLimits,
+  type ProviderId,
+  type ProviderStatus,
+} from '@kaizen/llm';
 import { formatDiff, type CommitDetail, type FileDiff, type PullRequestDetail, type WorkingTreeStatus } from '@kaizen/git';
 
 /** What a model profile is used for. */
@@ -244,31 +254,69 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
         };
       }
 
-      function saveLimits(provider: ProviderId, windows: LimitWindow[]) {
-        ctx.settings.set(`limits.${provider}`, {
-          windows,
-          at: new Date().toISOString(),
-        });
-        ctx.events.broadcast('llm.limits', { provider, windows });
+      type StoredLimits = { windows: LimitWindow[]; at: string };
+      const disposing = new AbortController();
+      const limitChecks = new Map<ProviderId, { at: number; error: string | null; connected: boolean }>();
+      const checking = new Map<ProviderId, Promise<void>>();
+      const unsupported = new Set<ProviderId>();
+
+      function planLimits(p: ProviderId): PlanLimits {
+        const stored = ctx.settings.get<StoredLimits | null>(`limits.${p}`, null);
+        const check = limitChecks.get(p);
+        return { windows: stored?.windows ?? [], at: stored?.at ?? null, error: check?.error ?? null, connected: check?.connected ?? null };
       }
 
+      const announceLimits = (provider: ProviderId) => ctx.events.broadcast('llm.limits', { provider, ...planLimits(provider) });
+
+      function saveLimits(provider: ProviderId, windows: LimitWindow[]) {
+        ctx.settings.set(`limits.${provider}`, { windows, at: new Date().toISOString() } satisfies StoredLimits);
+        limitChecks.set(provider, { at: Date.now(), error: null, connected: true });
+        announceLimits(provider);
+      }
+
+      /** Ask the CLI for current plan usage. Free, but at most once a minute unless forced. Never throws. */
+      function checkLimits(provider: ProviderId, force = false): Promise<void> {
+        const pending = checking.get(provider);
+        if (pending) return pending;
+        const last = limitChecks.get(provider);
+        if (!force && last && Date.now() - last.at < 60_000) return Promise.resolve();
+        const work = (async () => {
+          let connected = true;
+          try {
+            const s = (await providers()).find((p) => p.id === provider);
+            connected = Boolean(s?.installed && s.auth.loggedIn && !s.auth.usingApiKey);
+            if (!connected) throw new Error('Not connected');
+            if (unsupported.has(provider)) throw new Error("This version can't report usage");
+            const windows = await readLimits(provider, { cwd: scratch, binary: binaries[provider], signal: disposing.signal });
+            if (!disposing.signal.aborted) saveLimits(provider, windows);
+          } catch (err) {
+            if (disposing.signal.aborted) return;
+            if (err instanceof UsageUnsupportedError) unsupported.add(provider);
+            limitChecks.set(provider, { at: Date.now(), error: (err as Error).message, connected });
+            announceLimits(provider);
+          }
+        })().finally(() => checking.delete(provider));
+        checking.set(provider, work);
+        return work;
+      }
+
+      const allLimits = () => Object.fromEntries(PROVIDERS.map((p) => [p, planLimits(p)])) as Record<ProviderId, PlanLimits>;
+
       ctx.onDispose(() => {
+        disposing.abort();
         for (const ac of running.values()) ac.abort();
       });
 
       return {
         providers: ({ refresh = false }: { refresh?: boolean } = {}) => providers(refresh),
 
-        limits(): Partial<Record<ProviderId, { windows: LimitWindow[]; at: string }>> {
-          const out: Partial<Record<ProviderId, { windows: LimitWindow[]; at: string }>> = {};
-          for (const p of PROVIDERS) {
-            const l = ctx.settings.get<{
-              windows: LimitWindow[];
-              at: string;
-            } | null>(`limits.${p}`, null);
-            if (l) out[p] = l;
-          }
-          return out;
+        /** Last known plan usage. */
+        limits: () => allLimits(),
+
+        /** Read plan usage from the CLIs now. */
+        async refreshLimits({ force = false }: { force?: boolean } = {}): Promise<Record<ProviderId, PlanLimits>> {
+          await Promise.all(PROVIDERS.map((p) => checkLimits(p, force)));
+          return allLimits();
         },
 
         profiles(): Record<Task, Profile> {
@@ -437,6 +485,8 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
             })
             .finally(() => {
               running.delete(id);
+              // Claude reports usage during the run; Codex has to be asked afterwards.
+              if (provider === 'codex' && !disposing.signal.aborted) void checkLimits(provider, true);
               live.delete(id);
             });
 

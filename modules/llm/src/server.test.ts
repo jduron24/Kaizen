@@ -24,6 +24,11 @@ const args = process.argv.slice(2);
 const say = (o) => console.log(JSON.stringify(o));
 if (args[0] === '--version') { console.log('9.9.9 (Claude Code)'); process.exit(0); }
 if (args[0] === 'auth') { say({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max' }); process.exit(0); }
+if (args[1] === '/usage') {
+  const broken = require('fs').existsSync(__dirname + '/usage-broken');
+  say({ local_command: 'usage', result: broken ? 'New layout!' : 'Current session: 30% used\\nCurrent week (all models): 80% used' });
+  process.exit(0);
+}
 let input = '';
 process.stdin.on('data', (d) => (input += d));
 process.stdin.on('end', () => {
@@ -112,6 +117,19 @@ describe('llm hub', () => {
     const events = (await k.invoke('system', 'recentEvents', 50)) as KaizenEvent[];
     expect(events.map((e) => e.type)).toEqual(expect.arrayContaining(['llm.run.started', 'llm.run.finished']));
     expect(events.some((e) => e.type === 'llm.run.delta')).toBe(false);
+  });
+
+  it('reads plan usage on demand, and keeps the last reading when a check fails', async () => {
+    type Limits = Record<string, { windows: { utilization: number }[]; error: string | null; connected: boolean | null }>;
+    const first = await call<Limits>('refreshLimits');
+    expect(first['claude-code']).toMatchObject({ connected: true, error: null, windows: [{ utilization: 0.3 }, { utilization: 0.8 }] });
+    expect(first['codex']).toMatchObject({ connected: false, error: 'Not connected', windows: [] });
+
+    writeFileSync(join(dir, 'usage-broken'), '');
+    expect((await call<Limits>('refreshLimits'))['claude-code']!.error).toBeNull(); // checked under a minute ago: not asked again
+    const forced = await call<Limits>('refreshLimits', { force: true });
+    expect(forced['claude-code']!.error).toMatch(/Couldn't read/);
+    expect(forced['claude-code']!.windows.map((w) => w.utilization)).toEqual([0.3, 0.8]);
   });
 
   it('includes a commit as context', async () => {

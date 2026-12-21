@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Bot, Copy, MessageSquarePlus, RefreshCw, Send, Sparkles, TriangleAlert } from 'lucide-react';
 import { defineClientModule, errorMessage, useCrumbs, useKaizenEvents, useShell, type PageProps } from '@kaizen/module-sdk/client';
-import { Badge, Button, Card, EmptyState, Input, Select, Spinner, Textarea, relativeTime, useQuery } from '@kaizen/ui';
+import { Badge, Button, Card, EmptyState, Input, Select, Spinner, Textarea, useQuery } from '@kaizen/ui';
 import { projectsApi, type ProjectTabProps } from '@kaizen/projects/client';
-import { PROVIDERS, PROVIDER_INFO, type LimitWindow, type ProviderId, type ProviderStatus } from '@kaizen/llm/types';
+import { PROVIDERS, PROVIDER_INFO, type PlanLimits, type ProviderId, type ProviderStatus } from '@kaizen/llm/types';
 import type { AskContext, Task } from './server';
+import { LimitBars, LimitsAge, UsageMeters, useLimits } from './limits';
 import { RunList, RunView, formatTokens, llmApi as api, providerName } from './run';
 
 export { llmApi } from './run';
@@ -236,39 +237,7 @@ function AskTab({ project, subpath }: ProjectTabProps) {
 
 // ── Hub page ─────────────────────────────────────────────────────────────────
 
-function LimitBars({ windows }: { windows: LimitWindow[] }) {
-  return (
-    <div className="space-y-1.5">
-      {windows.map((w) => {
-        const pct = Math.round(w.utilization * 100);
-        const tone = pct >= 90 ? 'bg-red-400' : pct >= 70 ? 'bg-amber-400' : 'bg-accent';
-        return (
-          <div key={w.name} title={w.resetsAt ? `Resets ${new Date(w.resetsAt).toLocaleString()}` : undefined}>
-            <div className="flex justify-between text-[11px] text-muted">
-              <span>{w.name} limit</span>
-              <span>
-                {pct}% used{w.resetsAt ? ` · resets ${resetIn(w.resetsAt)}` : ''}
-              </span>
-            </div>
-            <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-raised">
-              <div className={`h-full ${tone}`} style={{ width: `${Math.max(2, pct)}%` }} />
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function resetIn(iso: string): string {
-  const ms = new Date(iso).getTime() - Date.now();
-  if (ms <= 0) return 'now';
-  const h = Math.floor(ms / 3_600_000);
-  const m = Math.round((ms % 3_600_000) / 60_000);
-  return h >= 24 ? `in ${Math.round(h / 24)}d` : h > 0 ? `in ${h}h ${m}m` : `in ${m}m`;
-}
-
-function ProviderCard({ p, limits }: { p: ProviderStatus; limits?: { windows: LimitWindow[]; at: string } }) {
+function ProviderCard({ p, limits }: { p: ProviderStatus; limits?: PlanLimits }) {
   const { toast } = useShell();
   const info = PROVIDER_INFO[p.id];
   const ok = p.installed && p.auth.loggedIn && !p.auth.usingApiKey;
@@ -303,13 +272,13 @@ function ProviderCard({ p, limits }: { p: ProviderStatus; limits?: { windows: Li
             {command} <Copy className="h-3 w-3 text-muted" />
           </button>
         )}
-        {limits && limits.windows.length > 0 ? (
+        {ok && limits && limits.windows.length > 0 ? (
           <div>
             <LimitBars windows={limits.windows} />
-            <p className="mt-1 text-[11px] text-muted">As of your last run, {relativeTime(limits.at)}.</p>
+            <LimitsAge limits={limits} />
           </div>
         ) : ok ? (
-          <p className="text-[11px] text-muted">{p.id === 'claude-code' ? 'Plan limits show up after your first run.' : 'Codex does not report plan limits to other apps.'}</p>
+          <p className="text-[11px] text-muted">{limits?.error ?? 'Checking plan usage…'}</p>
         ) : null}
       </div>
     </Card>
@@ -319,7 +288,7 @@ function ProviderCard({ p, limits }: { p: ProviderStatus; limits?: { windows: Li
 const TASK_INFO: Record<Task, { title: string; hint: string }> = {
   ask: { title: 'Ask', hint: 'Questions, explanations, commit messages' },
   review: { title: 'Review', hint: 'Code, commit and PR reviews' },
-  agent: { title: 'Agents', hint: 'Coming in Phase 4' },
+  agent: { title: 'Agents', hint: 'Agents run from Kaizen' },
 };
 
 function ProfilesCard({ providers }: { providers: ProviderStatus[] }) {
@@ -433,10 +402,9 @@ function HubPage({ subpath }: PageProps) {
   const runId = parts[0] === 'runs' ? parts[1] : undefined;
   const [refreshing, setRefreshing] = useState(false);
   const providers = useQuery(() => api.providers(), []);
-  const limits = useQuery(() => api.limits(), []);
+  const limits = useLimits();
   const runs = useQuery(() => api.runs({ limit: 30 }), []);
   useKaizenEvents((e) => {
-    if (e.type === 'llm.limits') limits.reload();
     if (e.type === 'llm.run.started' || e.type === 'llm.run.finished') runs.reload();
   });
   useCrumbs(runId ? ['Answer'] : null, 1);
@@ -446,6 +414,7 @@ function HubPage({ subpath }: PageProps) {
     try {
       await api.providers({ refresh: true });
       providers.reload();
+      await api.refreshLimits({ force: true });
     } finally {
       setRefreshing(false);
     }
@@ -477,7 +446,7 @@ function HubPage({ subpath }: PageProps) {
       {providers.error && <p className="text-sm text-red-400">{providers.error}</p>}
       <div className="grid gap-4 md:grid-cols-2">
         {providers.data
-          ? providers.data.map((p) => <ProviderCard key={p.id} p={p} limits={limits.data?.[p.id]} />)
+          ? providers.data.map((p) => <ProviderCard key={p.id} p={p} limits={limits?.[p.id]} />)
           : PROVIDERS.map((p) => (
               <Card key={p} title={PROVIDER_INFO[p].name}>
                 <Spinner />
@@ -519,21 +488,20 @@ function HubPage({ subpath }: PageProps) {
 function SubscriptionsWidget() {
   const { navigate } = useShell();
   const providers = useQuery(() => api.providers(), []);
-  const limits = useQuery(() => api.limits(), []);
-  useKaizenEvents((e) => e.type === 'llm.limits' && limits.reload());
+  const limits = useLimits();
   if (!providers.data) return <Spinner />;
   return (
     <div className="space-y-3">
       {providers.data.map((p) => {
         const ok = p.installed && p.auth.loggedIn && !p.auth.usingApiKey;
-        const l = limits.data?.[p.id];
+        const l = limits?.[p.id];
         return (
           <div key={p.id}>
             <div className="mb-1 flex items-center justify-between text-[13px]">
               <span className="text-fg">{providerName(p.id)}</span>
               {ok ? <Badge tone="green">{p.auth.plan ?? 'connected'}</Badge> : <Badge tone="muted">not connected</Badge>}
             </div>
-            {ok && l && <LimitBars windows={l.windows} />}
+            {ok && l && l.windows.length > 0 && <LimitBars windows={l.windows} />}
           </div>
         );
       })}
@@ -551,7 +519,10 @@ export default defineClientModule({
   nav: { order: 30, shortcut: 'l' },
   page: HubPage,
   widgets: [{ id: 'llm.subscriptions', title: 'Subscriptions', component: SubscriptionsWidget, order: 3 }],
-  extensions: [{ point: 'project.tab', id: 'ask', title: 'Ask', order: 6, component: AskTab }],
+  extensions: [
+    { point: 'project.tab', id: 'ask', title: 'Ask', order: 6, component: AskTab },
+    { point: 'nav.footer', id: 'llm.usage', title: 'Plan usage', component: UsageMeters },
+  ],
   commands: [
     { id: 'llm.hub', title: 'LLM Hub: subscriptions and usage', keywords: ['claude', 'codex', 'ai', 'limits'], run: ({ navigate }) => navigate('/llm') },
   ],

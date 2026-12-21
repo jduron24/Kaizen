@@ -1,4 +1,5 @@
-import type { ClientModule } from '@kaizen/module-sdk/client';
+import { useExtensions, type ClientModule } from '@kaizen/module-sdk/client';
+import { ErrorBoundary } from '@kaizen/ui';
 import { navigate } from '../router';
 
 function NavButton({ m, active }: { m: ClientModule; active: boolean }) {
@@ -21,6 +22,7 @@ function NavButton({ m, active }: { m: ClientModule; active: boolean }) {
 }
 
 export function NavRail({ modules, activeId }: { modules: ClientModule[]; activeId?: string }) {
+  const footer = useExtensions('nav.footer');
   const navs = modules.filter((m) => m.nav && m.page).sort((a, b) => a.nav!.order - b.nav!.order);
   const top = navs.filter((m) => m.nav!.position !== 'bottom');
   const bottom = navs.filter((m) => m.nav!.position === 'bottom');
@@ -32,6 +34,11 @@ export function NavRail({ modules, activeId }: { modules: ClientModule[]; active
         ))}
       </div>
       <div className="flex flex-col items-center gap-1">
+        {footer.map((x) => (
+          <ErrorBoundary key={x.id} label={x.title}>
+            <x.component />
+          </ErrorBoundary>
+        ))}
         {bottom.map((m) => (
           <NavButton key={m.id} m={m} active={m.id === activeId} />
         ))}

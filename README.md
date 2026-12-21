@@ -71,7 +71,7 @@ Modules extend each other through **extension points**. For example, Notes adds 
 extensions: [{ point: 'project.tab', id: 'architecture', title: 'Architecture', component: ArchitectureTab }]
 ```
 
-Existing points: `project.tab`, `project.overview`, `settings.section`. Server halves can call each other with `ctx.invoke('projects', 'resolve', { id })`. Server code gets Electron features (folder picker, Finder, browser, open in editor) through `ctx.host`, so modules never import Electron.
+Existing points: `project.tab`, `project.overview`, `settings.section`, `nav.footer` (small widgets at the bottom of the left bar). Server halves can call each other with `ctx.invoke('projects', 'resolve', { id })`. Server code gets Electron features (folder picker, Finder, browser, open in editor) through `ctx.host`, so modules never import Electron.
 
 Notes live in `<data folder>/notes/<projectId | inbox>/*.md`. Edit them anywhere: Kaizen watches the folder.
 

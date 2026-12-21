@@ -69,3 +69,19 @@ export type RunEvent =
   | { type: 'error'; message: string };
 
 export type ToolAccess = 'none' | 'read';
+
+export interface PlanLimits {
+  windows: LimitWindow[];
+  /** When `windows` was read; null if never. */
+  at: string | null;
+  /** Why the latest check failed, if it did. `windows` is then the last known reading. */
+  error: string | null;
+  /** False when the CLI is missing, logged out or on an API key; null until checked. */
+  connected: boolean | null;
+}
+
+/** The limit closest to running out. Windows that have reset since they were read no longer count. */
+export function tightestWindow(windows: LimitWindow[], now = Date.now()): LimitWindow | null {
+  const current = windows.filter((w) => !w.resetsAt || new Date(w.resetsAt).getTime() > now);
+  return current.reduce<LimitWindow | null>((top, w) => (!top || w.utilization > top.utilization ? w : top), null);
+}
