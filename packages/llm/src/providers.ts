@@ -87,7 +87,10 @@ export interface RunRequest {
   model?: string;
   /** Working directory (the project). */
   cwd: string;
-  /** "read" lets the model read files in `cwd`; it can never write or run arbitrary commands. */
+  /**
+   * "read" lets the model read files in `cwd`; it can never write. Claude Code enforces the folder
+   * boundary; Codex is only instructed to (its sandbox doesn't limit reads).
+   */
   tools?: ToolAccess;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -114,7 +117,9 @@ function argsFor(provider: ProviderId, req: RunRequest): string[] {
       '--no-session-persistence',
       ...(req.system ? ['--system-prompt', req.system] : []),
       ...(req.tools === 'read'
-        ? ['--tools', 'Read,Grep,Glob', '--allowedTools', 'Read', 'Grep', 'Glob', '--permission-mode', 'dontAsk']
+        ? // No blanket allow rule: Claude Code then permits reads only inside the working directory,
+          // and dontAsk denies everything else (verified: reads outside the project are blocked).
+          ['--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk']
         : ['--tools', '']),
       ...(model ? ['--model', model] : []),
     ];
@@ -209,7 +214,10 @@ export function runPrompt(
     });
 
     child.stdin.on('error', () => {}); // the CLI may exit before reading everything
-    const prompt = provider === 'codex' && req.system ? `${req.system}\n\n---\n\n${req.prompt}` : req.prompt;
+    // Codex's read-only sandbox blocks writes and network but not reads outside the folder, so ask it to stay put.
+    const scope = provider === 'codex' && req.tools === 'read' ? `Only read files inside ${req.cwd}. Never read files outside it (home folder, keys, other projects).` : '';
+    const preamble = [req.system, scope].filter(Boolean).join('\n\n');
+    const prompt = provider === 'codex' && preamble ? `${preamble}\n\n---\n\n${req.prompt}` : req.prompt;
     child.stdin.end(prompt);
   });
 }

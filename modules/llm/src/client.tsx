@@ -129,7 +129,9 @@ export function AskComposer({
               </option>
             ))}
           </Select>
-          <span className="text-[11px] text-muted">{projectId ? 'Can read the project; never edits it.' : ''}</span>
+          <span className="text-[11px] text-muted" title="Claude Code is limited to the project folder. Codex's sandbox blocks writes and network, but not reads elsewhere, so it is told to stay in the project.">
+            {projectId ? 'Can read the project; never edits it.' : ''}
+          </span>
           <span className="ml-auto text-[11px] text-muted">⌘↵</span>
           <Button size="sm" variant="primary" icon={busy ? undefined : Send} disabled={busy || !prompt.trim()} onClick={() => void send(prompt, 'ask')}>
             {busy ? 'Starting…' : 'Ask'}

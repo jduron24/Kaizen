@@ -17,10 +17,11 @@ pnpm typecheck  # all packages
 pnpm build      # production bundles in apps/desktop/out
 ```
 
-Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g c` Changes · `g n` Notes · `g l` LLM Hub · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note.
+Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g c` Changes · `g n` Notes · `g a` Agents · `g l` LLM Hub · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note.
 
 Run a throwaway instance with its own data (it won't collide with your normal one):
 `KAIZEN_USER_DATA=/tmp/kaizen-scratch pnpm dev`
+Add `KAIZEN_CLAUDE_HOME=… KAIZEN_CODEX_HOME=…` to send synced agent files somewhere other than `~/.claude` / `~/.codex` (your CLI logins are unaffected).
 
 ## Layout
 
@@ -35,6 +36,7 @@ modules/today         Today dashboard
 modules/projects      Projects: register repos, read-only git summary, project pages with tabs
 modules/changes       Read-only working tree, history, branches, diffs, PRs, and a daily review of your commits
 modules/llm           LLM Hub: subscriptions + plan limits, model profiles, usage, and "Ask" about a project, commit, PR or diff
+modules/agents        Agents: define once, sync to Claude Code (subagent) and Codex (skill), try them on a project
 modules/notes         Notes, ADRs and Mermaid diagrams as markdown files, with full-text search
 ```
 

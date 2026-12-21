@@ -1,0 +1,27 @@
+{
+  "name": "@kaizen/agents",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server": "./src/server.ts",
+    "./client": "./src/client.tsx"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@kaizen/llm": "workspace:*",
+    "@kaizen/llm-hub": "workspace:*",
+    "@kaizen/module-sdk": "workspace:*",
+    "@kaizen/projects": "workspace:*",
+    "@kaizen/ui": "workspace:*",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "@kaizen/changes": "workspace:*",
+    "@kaizen/core": "workspace:*",
+    "@types/react": "^19.3.4"
+  }
+}

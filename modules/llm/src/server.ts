@@ -156,18 +156,35 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
         });
       }
 
-      async function resolveProvider(task: Task, override?: ProviderId): Promise<ProviderId> {
+      /** True when a provider's last-seen plan limit is nearly used up. */
+      function nearLimit(p: ProviderId): boolean {
+        const l = ctx.settings.get<{ windows: LimitWindow[] } | null>(`limits.${p}`, null);
+        const now = Date.now();
+        return Boolean(
+          l?.windows.some((w) => (w.utilization >= 0.95 || w.status === 'rejected') && (!w.resetsAt || new Date(w.resetsAt).getTime() > now)),
+        );
+      }
+
+      async function resolveProvider(task: Task, override?: ProviderId, fallback = false): Promise<{ provider: ProviderId; fellBack: boolean }> {
         const wanted = override ?? profile(task).provider;
         const list = await providers();
+        const usable = (p: ProviderStatus) => p.installed && p.auth.loggedIn && !p.auth.usingApiKey;
+        if (wanted && fallback) {
+          const s = list.find((p) => p.id === wanted);
+          if (s && usable(s) && !nearLimit(wanted)) return { provider: wanted, fellBack: false };
+          const other = list.find((p) => p.id !== wanted && usable(p) && !nearLimit(p.id));
+          if (other) return { provider: other.id, fellBack: true };
+          if (s && usable(s)) return { provider: wanted, fellBack: false }; // near its limit, but nothing better
+        }
         if (wanted) {
           const s = list.find((p) => p.id === wanted);
           if (!s?.installed) throw new Error(`${wanted} is not installed`);
           if (!s.auth.loggedIn) throw new Error(`${wanted} is not logged in. ${s.auth.detail ?? ''}`.trim());
-          return wanted;
+          return { provider: wanted, fellBack: false };
         }
-        const first = list.find((p) => p.installed && p.auth.loggedIn && !p.auth.usingApiKey);
+        const first = list.find((p) => usable(p) && !nearLimit(p.id)) ?? list.find(usable);
         if (!first) throw new Error('No subscription is connected. Open the LLM Hub to connect Claude Code or Codex.');
-        return first.id;
+        return { provider: first.id, fellBack: false };
       }
 
       async function project(projectId: string) {
@@ -279,6 +296,10 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
           context,
           provider: providerOverride,
           model: modelOverride,
+          models,
+          fallback = false,
+          instructions,
+          label,
         }: {
           task?: Task;
           projectId?: string;
@@ -286,19 +307,28 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
           context?: AskContext;
           provider?: ProviderId;
           model?: string;
-        }): Promise<{ runId: string }> {
+          /** Model per provider; wins over `model` (useful with `fallback`). */
+          models?: Partial<Record<ProviderId, string>>;
+          /** Use the other subscription if this one isn't connected or is near its plan limit. */
+          fallback?: boolean;
+          /** Extra system instructions (e.g. an agent's). */
+          instructions?: string;
+          /** Shown before the title, e.g. the agent's name. */
+          label?: string;
+        }): Promise<{ runId: string; provider: ProviderId; fellBack: boolean }> {
+          if (instructions !== undefined && (typeof instructions !== 'string' || instructions.length > 40_000)) throw new Error('Instructions are too long');
           if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Ask something first');
           if (prompt.length > 20_000) throw new Error('Question is too long');
           if (running.size >= MAX_CONCURRENT) throw new Error(`Only ${MAX_CONCURRENT} runs at a time. Wait for one to finish.`);
           if (context && !projectId) throw new Error('Context needs a project');
 
-          const provider = await resolveProvider(task, providerOverride);
-          const model = modelOverride ?? profile(task).model;
+          const { provider, fellBack } = await resolveProvider(task, providerOverride, fallback);
+          const model = models?.[provider] || modelOverride || profile(task).model;
           const proj = projectId ? await project(projectId) : null;
           const ctxBlock = proj && context ? await resolveContext(proj.id, context) : null;
 
           const id = randomUUID();
-          const title = (ctxBlock ? `${prompt.trim().split('\n')[0]!.slice(0, 60)} · ${ctxBlock.label}` : prompt.trim().split('\n')[0]!).slice(
+          const title = ((label ? `${label}: ` : '') + (ctxBlock ? `${prompt.trim().split('\n')[0]!.slice(0, 60)} · ${ctxBlock.label}` : prompt.trim().split('\n')[0]!)).slice(
             0,
             140,
           );
@@ -340,7 +370,7 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
             provider,
             {
               prompt: fullPrompt,
-              system: SYSTEM,
+              system: instructions?.trim() ? `${SYSTEM}\n\n# Your role\n\n${instructions.trim()}` : SYSTEM,
               model,
               cwd: proj?.path ?? scratch,
               tools: proj ? 'read' : 'none',
@@ -410,7 +440,7 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
               live.delete(id);
             });
 
-          return { runId: id };
+          return { runId: id, provider, fellBack };
         },
 
         cancel({ runId }: { runId: string }): boolean {

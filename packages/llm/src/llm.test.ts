@@ -140,6 +140,7 @@ describe('runPrompt', () => {
     const args = JSON.parse(done.result) as string[];
     expect(args).toEqual(expect.arrayContaining(['-p', '--safe-mode', '--no-session-persistence', '--system-prompt', 'Be brief', '--model', 'sonnet', 'Read,Grep,Glob', 'dontAsk']));
     expect(args).not.toContain('hi'); // prompt went through stdin, not argv
+    expect(args).not.toContain('--allowedTools'); // a blanket allow rule would let it read outside the project
     expect(done.model).toBe('fake-model');
   });
 

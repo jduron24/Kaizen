@@ -6,6 +6,7 @@ import projects from '@kaizen/projects/server';
 import notes from '@kaizen/notes/server';
 import changes from '@kaizen/changes/server';
 import llm from '@kaizen/llm-hub/server';
+import { createAgentsModule } from '@kaizen/agents/server';
 import { createDesktopModule, DEFAULT_HOTKEY } from './desktopModule';
 import { createHostServices } from './host';
 
@@ -122,7 +123,7 @@ if (!app.requestSingleInstanceLock()) {
       dataDir: app.getPath('userData'),
       appVersion: app.getVersion(),
       host: createHostServices(() => win),
-      modules: [createDesktopModule({ hotkeyRegistered: () => hotkeyRegistered }), projects, notes, changes, llm],
+      modules: [createDesktopModule({ hotkeyRegistered: () => hotkeyRegistered }), projects, notes, changes, llm, createAgentsModule({ env: agentFileEnv() })],
     });
     registerIpc(kernel);
 
@@ -149,4 +150,15 @@ if (!app.requestSingleInstanceLock()) {
       void k.close().finally(() => app.quit());
     }
   });
+}
+
+/**
+ * Where synced agent files go. Normally the tools' own homes (~/.claude, ~/.codex, or CLAUDE_CONFIG_DIR / CODEX_HOME).
+ * KAIZEN_CLAUDE_HOME / KAIZEN_CODEX_HOME redirect only Kaizen's agent files (for testing), leaving the CLIs' logins alone.
+ */
+function agentFileEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  if (process.env['KAIZEN_CLAUDE_HOME']) env['CLAUDE_CONFIG_DIR'] = process.env['KAIZEN_CLAUDE_HOME'];
+  if (process.env['KAIZEN_CODEX_HOME']) env['CODEX_HOME'] = process.env['KAIZEN_CODEX_HOME'];
+  return env;
 }

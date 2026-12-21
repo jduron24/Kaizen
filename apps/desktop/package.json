@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json"
   },
   "dependencies": {
+    "@kaizen/agents": "workspace:*",
     "@kaizen/changes": "workspace:*",
     "@kaizen/core": "workspace:*",
     "@kaizen/git": "workspace:*",
