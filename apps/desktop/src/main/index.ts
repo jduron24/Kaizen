@@ -71,6 +71,8 @@ function showWindow() {
   if (!win || win.isDestroyed()) win = createWindow();
   if (win.isMinimized()) win.restore();
   win.show();
+  // macOS won't raise a background app on its own (e.g. when `work` is run in a terminal).
+  if (process.platform === 'darwin') app.focus({ steal: true });
   win.focus();
 }
 
@@ -147,7 +149,9 @@ if (!app.requestSingleInstanceLock()) {
       e.preventDefault();
       const k = kernel;
       kernel = null;
-      void k.close().finally(() => app.quit());
+      // exit, not quit: close() can settle while this quit is still being handled, and a
+      // nested app.quit() is ignored then, leaving a windowless process holding the lock.
+      void k.close().finally(() => app.exit(0));
     }
   });
 }

@@ -1,0 +1,61 @@
+#!/bin/bash
+# work: open Kaizen from any terminal. Brings it to the front if it's already running.
+# Rebuilds first only when the source changed since the last build.
+set -euo pipefail
+
+# Follow symlinks (~/.local/bin/work → here) to find the repo.
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  link="$(readlink "$src")"
+  case "$link" in /*) src="$link" ;; *) src="$(dirname "$src")/$link" ;; esac
+done
+repo="$(cd "$(dirname "$src")/.." && pwd)"
+desktop="$repo/apps/desktop"
+stamp="$desktop/out/.work-build"
+log="$HOME/Library/Logs/Kaizen/work.log"
+mkdir -p "$(dirname "$log")"
+
+# Same data folder as `pnpm dev`, so your projects and notes are the same either way.
+data="${KAIZEN_USER_DATA:-$HOME/Library/Application Support/Kaizen-dev}"
+
+running() {
+  local lock pid
+  lock="$(readlink "$data/SingletonLock" 2>/dev/null)" || return 1
+  pid="${lock##*-}"
+  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
+}
+
+stale() {
+  [ -f "$stamp" ] && [ -f "$desktop/out/renderer/index.html" ] || return 0
+  [ -n "$(find "$repo/apps" "$repo/packages" "$repo/modules" "$repo/pnpm-lock.yaml" \
+    \( -name node_modules -o -name out \) -prune -o -type f -newer "$stamp" -print -quit)" ]
+}
+
+if [ ! -d "$desktop/node_modules" ]; then
+  echo "Installing dependencies…"
+  (cd "$repo" && pnpm install)
+fi
+
+if ! running && stale; then
+  echo "Building Kaizen…"
+  # Timestamp from before the build, so edits made during it still count as changes.
+  started="$(mktemp)"
+  trap 'rm -f "$started"' EXIT
+  if ! (cd "$repo" && pnpm build) >"$log" 2>&1; then
+    tail -20 "$log" >&2
+    echo "Build failed. Full log: $log" >&2
+    exit 1
+  fi
+  touch -r "$started" "$stamp"
+fi
+
+electron="$(cd "$desktop" && node -p "require('electron')")"
+
+# Editors' built-in terminals can set these; they'd stop Electron opening a window.
+unset ELECTRON_RUN_AS_NODE ELECTRON_RENDERER_URL
+
+# Detached, so closing the terminal doesn't close Kaizen. A second launch just shows the open window.
+cd "$desktop"
+nohup "$electron" . >>"$log" 2>&1 </dev/null &
+disown
+echo "Opening Kaizen"

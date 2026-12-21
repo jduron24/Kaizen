@@ -19,6 +19,10 @@ pnpm build      # production bundles in apps/desktop/out
 
 Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g c` Changes · `g n` Notes · `g a` Agents · `g l` LLM Hub · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note.
 
+Open Kaizen from any terminal by typing `work`. Set it up once, from the repo root:
+`mkdir -p ~/.local/bin && ln -s "$PWD/bin/work" ~/.local/bin/work` (`~/.local/bin` must be on your PATH).
+It runs the built app with the same data as `pnpm dev`, rebuilds only when the source changed, and shows the existing window if Kaizen is already open. To pick up code changes, quit Kaizen (⌘Q) and run `work` again.
+
 Run a throwaway instance with its own data (it won't collide with your normal one):
 `KAIZEN_USER_DATA=/tmp/kaizen-scratch pnpm dev`
 Add `KAIZEN_CLAUDE_HOME=… KAIZEN_CODEX_HOME=…` to send synced agent files somewhere other than `~/.claude` / `~/.codex` (your CLI logins are unaffected).
