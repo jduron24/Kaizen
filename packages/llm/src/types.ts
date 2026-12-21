@@ -68,7 +68,8 @@ export type RunEvent =
   | { type: 'done'; result: string; usage: Usage; durationMs: number; costUsd: number | null; model: string | null }
   | { type: 'error'; message: string };
 
-export type ToolAccess = 'none' | 'read';
+/** "write" can also create and edit files in the working directory. */
+export type ToolAccess = 'none' | 'read' | 'write';
 
 export interface PlanLimits {
   windows: LimitWindow[];

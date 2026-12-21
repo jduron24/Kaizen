@@ -237,6 +237,11 @@ export default defineServerModule({
         return true as const;
       },
 
+      async openInTerminal({ id }: { id: string }) {
+        await ctx.host.openInApp(find(id).path, ctx.settings.get('terminalApp', 'Terminal'));
+        return true as const;
+      },
+
       async openRemote({ id }: { id: string }) {
         const p = find(id);
         const g = await summarize(p.path);
@@ -280,6 +285,14 @@ export default defineServerModule({
         const v = text(app, 'app', 100);
         if (!v) throw new Error('Editor app name is required');
         ctx.settings.set('editorApp', v);
+        return v;
+      },
+
+      getTerminalApp: () => ctx.settings.get('terminalApp', 'Terminal'),
+      setTerminalApp({ app }: { app: string }) {
+        const v = text(app, 'app', 100);
+        if (!v) throw new Error('Terminal app name is required');
+        ctx.settings.set('terminalApp', v);
         return v;
       },
     };

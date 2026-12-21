@@ -88,8 +88,9 @@ export interface RunRequest {
   /** Working directory (the project). */
   cwd: string;
   /**
-   * "read" lets the model read files in `cwd`; it can never write. Claude Code enforces the folder
-   * boundary; Codex is only instructed to (its sandbox doesn't limit reads).
+   * "read" lets the model read files in `cwd`; "write" also lets it create and edit them. Claude Code enforces
+   * the folder boundary; Codex enforces it for writes (plus temp folders) but is only told to for reads.
+   * Neither can commit: Claude gets no shell, and Codex's sandbox protects `.git` and has no network.
    */
   tools?: ToolAccess;
   timeoutMs?: number;
@@ -120,7 +121,11 @@ function argsFor(provider: ProviderId, req: RunRequest): string[] {
         ? // No blanket allow rule: Claude Code then permits reads only inside the working directory,
           // and dontAsk denies everything else (verified: reads outside the project are blocked).
           ['--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk']
-        : ['--tools', '']),
+        : req.tools === 'write'
+          ? // acceptEdits approves edits inside the working directory only; anything else is denied
+            // (verified: writes and reads outside it, .git and .claude are blocked).
+            ['--tools', 'Read,Grep,Glob,Edit,Write', '--permission-mode', 'acceptEdits']
+          : ['--tools', '']),
       ...(model ? ['--model', model] : []),
     ];
   }
@@ -129,7 +134,10 @@ function argsFor(provider: ProviderId, req: RunRequest): string[] {
     '--json',
     '--ephemeral',
     '--skip-git-repo-check',
-    '--sandbox', 'read-only',
+    ...(req.tools === 'write'
+      ? // Spelled out so your Codex config can't widen it.
+        ['--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.writable_roots=[]']
+      : ['--sandbox', 'read-only']),
     '-C', req.cwd,
     ...(model ? ['-m', model] : []),
     '-', // prompt on stdin
@@ -139,6 +147,7 @@ function argsFor(provider: ProviderId, req: RunRequest): string[] {
 /**
  * Run one prompt through a subscription CLI, streaming normalized events to `onEvent`.
  * Resolves with the final `done` event; rejects on error, timeout or abort.
+ * Settles only once the CLI has exited, so nothing is still writing files afterwards.
  */
 export function runPrompt(
   provider: ProviderId,
@@ -170,22 +179,27 @@ export function runPrompt(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(killTimer);
       req.signal?.removeEventListener('abort', onAbort);
       if (err) reject(err);
       else resolve(done!);
     };
 
-    const timer = setTimeout(() => {
+    let stopped: Error | null = null;
+    let killTimer: NodeJS.Timeout | undefined;
+    const stop = (why: string) => {
+      if (stopped) return;
+      stopped = new Error(why);
       child.kill('SIGTERM');
-      finish(new Error('Timed out'));
-    }, req.timeoutMs ?? 10 * 60_000);
-
-    const onAbort = () => {
-      child.kill('SIGTERM');
-      finish(new Error('Cancelled'));
+      killTimer = setTimeout(() => {
+        child.kill('SIGKILL');
+        killTimer = setTimeout(() => finish(stopped), 2000); // its output pipe may be held open by something it started
+      }, 3000);
     };
-    if (req.signal?.aborted) return onAbort();
-    req.signal?.addEventListener('abort', onAbort);
+    const timer = setTimeout(() => stop('Timed out'), req.timeoutMs ?? 10 * 60_000);
+    const onAbort = () => stop('Cancelled');
+    if (req.signal?.aborted) onAbort();
+    else req.signal?.addEventListener('abort', onAbort);
 
     createInterface({ input: child.stdout }).on('line', (line) => {
       for (const ev of parse(line)) {
@@ -202,6 +216,7 @@ export function runPrompt(
     });
     child.on('error', (err) => finish(err));
     child.on('close', (code) => {
+      if (stopped) return finish(stopped);
       if (failure) return finish(new Error(failure));
       if (!done && code === 0) {
         // Codex (no result line): build the final event from what streamed.
@@ -214,8 +229,11 @@ export function runPrompt(
     });
 
     child.stdin.on('error', () => {}); // the CLI may exit before reading everything
-    // Codex's read-only sandbox blocks writes and network but not reads outside the folder, so ask it to stay put.
-    const scope = provider === 'codex' && req.tools === 'read' ? `Only read files inside ${req.cwd}. Never read files outside it (home folder, keys, other projects).` : '';
+    // Codex's sandbox limits writes and network but not reads outside the folder, so ask it to stay put.
+    const scope =
+      provider === 'codex' && (req.tools === 'read' || req.tools === 'write')
+        ? `Only read${req.tools === 'write' ? ' or change' : ''} files inside ${req.cwd}. Never read files outside it (home folder, keys, other projects).`
+        : '';
     const preamble = [req.system, scope].filter(Boolean).join('\n\n');
     const prompt = provider === 'codex' && preamble ? `${preamble}\n\n---\n\n${req.prompt}` : req.prompt;
     child.stdin.end(prompt);

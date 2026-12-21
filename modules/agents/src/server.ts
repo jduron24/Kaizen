@@ -347,7 +347,8 @@ export function createAgentsModule({ env = process.env }: { env?: NodeJS.Process
         suggestName: ({ title }: { title: string }) => toName(String(title ?? '')),
 
         /**
-         * Run the agent once, inside Kaizen, on a project. Always read-only here (Kaizen never edits code).
+         * Run the agent once, inside Kaizen, on a project. Agents with "edit" access change files in the project
+         * folder; Kaizen snapshots it first so the run can be reviewed and undone. Nothing is committed.
          * Uses the agent's engine and falls back to the other subscription when needed.
          */
         async run({
@@ -371,10 +372,8 @@ export function createAgentsModule({ env = process.env }: { env?: NodeJS.Process
             provider: a.engine,
             models: a.models,
             fallback: true,
-            instructions:
-              a.access === 'edit'
-                ? `${a.instructions}\n\n(You're running inside Kaizen, which is read-only: describe the changes you would make instead of making them.)`
-                : a.instructions,
+            instructions: a.instructions,
+            write: a.access === 'edit',
             label: a.name,
           })) as { runId: string; provider: Engine; fellBack: boolean };
         },

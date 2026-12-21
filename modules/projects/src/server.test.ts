@@ -119,6 +119,13 @@ describe('projects', () => {
   it('opens the editor and the remote through host services', async () => {
     const repo = makeRepo('web', { remote: 'https://github.com/acme/web.git' });
     const p = await call<Project>('add', { path: repo });
+    await call('openInTerminal', { id: p.id });
+    expect(openInApp).toHaveBeenLastCalledWith(p.path, 'Terminal');
+    await call('setTerminalApp', { app: ' iTerm ' });
+    await call('openInTerminal', { id: p.id });
+    expect(openInApp).toHaveBeenLastCalledWith(p.path, 'iTerm');
+    await expect(call('setTerminalApp', { app: ' ' })).rejects.toThrow('required');
+
     await call('setEditorApp', { app: 'Cursor' });
     await call('openInEditor', { id: p.id });
     expect(openInApp).toHaveBeenCalledWith(repo, 'Cursor');

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -207,6 +208,16 @@ describe('agents', () => {
     const second = await call<{ runId: string; provider: string; fellBack: boolean }>('run', { id: a.id, projectId, prompt: 'second' });
     expect([second.provider, second.fellBack]).toEqual(['codex', true]);
     expect((await waitFor(second.runId)).result).toContain('engine=codex');
+  });
+
+  it('gives write access only to agents that can edit', async () => {
+    await boot();
+    execFileSync('git', ['init', '-q'], { cwd: join(dir, 'app') });
+    const editor = await call<AgentWithSync>('create', { ...base, name: 'editor', access: 'edit' });
+    const reader = await call<AgentWithSync>('create', base);
+    const run = async (id: string) => waitFor((await call<{ runId: string }>('run', { id, projectId, prompt: 'go' })).runId);
+    expect(await run(editor.id)).toMatchObject({ write: true, filesChanged: 0 });
+    expect(await run(reader.id)).toMatchObject({ write: false, filesChanged: null });
   });
 
   it('respects project scope', async () => {

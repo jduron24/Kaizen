@@ -10,6 +10,7 @@ import {
   GitCommitHorizontal,
   Pin,
   PinOff,
+  SquareTerminal,
 } from 'lucide-react';
 import {
   defineClientModule,
@@ -387,6 +388,9 @@ function ProjectDetailView({ id, tabId, rest }: { id: string; tabId: string; res
           <Button size="sm" icon={FolderOpen} onClick={act(() => api.reveal({ id: p.id }))}>
             Finder
           </Button>
+          <Button size="sm" icon={SquareTerminal} title="Open this folder in your terminal" onClick={act(() => api.openInTerminal({ id: p.id }))}>
+            Terminal
+          </Button>
           {p.git?.webUrl && (
             <Button size="sm" icon={ExternalLink} onClick={act(() => api.openRemote({ id: p.id }))}>
               Remote
@@ -455,28 +459,58 @@ function PinnedProjectsWidget() {
   );
 }
 
-function EditorSettings() {
+function AppSetting({ label, hint, load, save }: { label: string; hint: string; load(): Promise<string>; save(app: string): Promise<string> }) {
   const { toast } = useShell();
   const [app, setApp] = useState('');
-  useEffect(() => void api.getEditorApp().then(setApp), []);
+  const [saved, setSaved] = useState('');
+  useEffect(() => {
+    void load().then((v) => {
+      setApp(v);
+      setSaved(v);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function commit() {
+    if (app.trim() === saved) return;
+    try {
+      const v = await save(app);
+      setApp(v);
+      setSaved(v);
+      toast(`${label} saved`);
+    } catch (err) {
+      setApp(saved);
+      toast(errorMessage(err), 'error');
+    }
+  }
+
   return (
     <div className="flex items-start justify-between gap-6 py-3">
       <div>
-        <p className="text-sm text-muted">Editor app</p>
-        <p className="mt-0.5 text-xs text-muted/70">Used by "Open in editor", e.g. Visual Studio Code, Cursor, Zed.</p>
+        <p className="text-sm text-muted">{label}</p>
+        <p className="mt-0.5 text-xs text-muted/70">{hint}</p>
       </div>
-      <Input
-        className="max-w-56"
-        value={app}
-        onChange={(e) => setApp(e.target.value)}
-        onBlur={() =>
-          void api
-            .setEditorApp({ app })
-            .then(() => toast('Editor saved'))
-            .catch((err: unknown) => toast(errorMessage(err), 'error'))
-        }
-      />
+      <Input className="max-w-56" aria-label={label} value={app} onChange={(e) => setApp(e.target.value)} onBlur={() => void commit()} />
     </div>
+  );
+}
+
+function ProjectSettings() {
+  return (
+    <>
+      <AppSetting
+        label="Editor app"
+        hint={'Used by "Open in editor", e.g. Visual Studio Code, Cursor, Zed.'}
+        load={() => api.getEditorApp()}
+        save={(app) => api.setEditorApp({ app })}
+      />
+      <AppSetting
+        label="Terminal app"
+        hint={'Used by the "Terminal" button, e.g. Terminal, iTerm, Warp, Ghostty.'}
+        load={() => api.getTerminalApp()}
+        save={(app) => api.setTerminalApp({ app })}
+      />
+    </>
   );
 }
 
@@ -487,7 +521,7 @@ export default defineClientModule({
   nav: { order: 10, shortcut: 'p' },
   page: ProjectsPage,
   widgets: [{ id: 'projects.pinned', title: 'Projects', component: PinnedProjectsWidget, order: 2 }],
-  extensions: [{ point: 'settings.section', id: 'projects.editor', title: 'Projects', component: EditorSettings }],
+  extensions: [{ point: 'settings.section', id: 'projects.editor', title: 'Projects', component: ProjectSettings }],
   commands: [
     {
       id: 'projects.add',
@@ -512,6 +546,13 @@ export default defineClientModule({
         group: 'Projects',
         keywords: [p.name, 'code', 'ide'],
         run: ({ toast }) => api.openInEditor({ id: p.id }).catch((err: unknown) => toast(errorMessage(err), 'error')),
+      },
+      {
+        id: `projects.terminal.${p.id}`,
+        title: `Open ${p.name} in terminal`,
+        group: 'Projects',
+        keywords: [p.name, 'shell', 'cli', 'directory'],
+        run: ({ toast }) => api.openInTerminal({ id: p.id }).catch((err: unknown) => toast(errorMessage(err), 'error')),
       },
     ]);
   },

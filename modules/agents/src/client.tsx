@@ -192,7 +192,7 @@ function AgentEditor({ agent, onSaved }: { agent: AgentWithSync | null; onSaved(
             <Field label="Name" hint="Lowercase and hyphens. You'll call it by this name, e.g. “use the code-reviewer”.">
               <Input value={form.name} onChange={(e) => set('name', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} placeholder="code-reviewer" />
             </Field>
-            <Field label="Access" hint="What it may do in your coding tools. Inside Kaizen agents only ever read.">
+            <Field label="Access" hint="Applies in Kaizen and in your coding tools. Agents never commit when Kaizen runs them.">
               <Select value={form.access} onChange={(e) => set('access', e.target.value as AgentInput['access'])}>
                 <option value="read">Read only: looks and reports</option>
                 <option value="edit">Can edit: may change files</option>
@@ -364,7 +364,11 @@ function TryPanel({ agent, fixedProject }: { agent: AgentWithSync; fixedProject?
 
   return (
     <Card title="Try it here">
-      <p className="mb-3 text-xs text-muted">Run it once on a project in Kaizen. Here it can read the code but never changes it.</p>
+      <p className="mb-3 text-xs text-muted">
+        {agent.access === 'read'
+          ? 'Run it once on a project in Kaizen. It can read the code but never changes it.'
+          : 'Run it once on a project in Kaizen. It edits files directly in the project folder. You can review and undo the run, and nothing is committed.'}
+      </p>
       <div className="space-y-2">
         {!fixedProject && (
           <Select value={projectId} onChange={(e) => setProjectId(e.target.value)} className="h-7 text-xs">
@@ -383,7 +387,7 @@ function TryPanel({ agent, fixedProject }: { agent: AgentWithSync; fixedProject?
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void run();
           }}
-          placeholder={agent.access === 'read' ? 'e.g. Review my uncommitted changes' : 'e.g. What tests would you add for src/auth?'}
+          placeholder={agent.access === 'read' ? 'e.g. Review my uncommitted changes' : 'e.g. Add tests for src/auth'}
         />
         <Button size="sm" variant="primary" icon={Play} disabled={busy || !projectId || !prompt.trim()} onClick={() => void run()}>
           {busy ? 'Starting…' : `Run ${agent.name}`}

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -160,6 +160,36 @@ describe('runPrompt', () => {
     const done = await runPrompt('codex', { prompt: 'q', system: 'Rules', cwd: dir, binary: bin }, () => {});
     expect(done.result).toBe('sandboxed\n\nRules');
     expect(done.usage).toEqual({ inputTokens: 10, outputTokens: 3, cachedTokens: 0 });
+  });
+
+  it('lets write runs edit the project folder and nothing more', async () => {
+    const echo = `process.stdin.resume(); process.stdin.on('end', () => {
+      const text = JSON.stringify(process.argv.slice(2));
+      console.log(JSON.stringify({ type: 'result', subtype: 'success', result: text }));
+      console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }));
+    });`;
+    const run = async (p: 'claude-code' | 'codex') =>
+      JSON.parse((await runPrompt(p, { prompt: 'q', tools: 'write', cwd: dir, binary: fakeCli(`write-${p}`, echo) }, () => {})).result) as string[];
+    const claude = await run('claude-code');
+    expect(claude[claude.indexOf('--tools') + 1]).toBe('Read,Grep,Glob,Edit,Write'); // no shell
+    expect(claude[claude.indexOf('--permission-mode') + 1]).toBe('acceptEdits');
+    const codex = await run('codex');
+    expect(codex[codex.indexOf('--sandbox') + 1]).toBe('workspace-write');
+    expect(codex).toEqual(expect.arrayContaining(['sandbox_workspace_write.network_access=false', 'sandbox_workspace_write.writable_roots=[]']));
+  });
+
+  it('settles a cancelled run only after the CLI has exited', async () => {
+    const mark = join(dir, 'exited');
+    const bin = fakeCli(
+      'claude-lingers',
+      `process.on('SIGTERM', () => setTimeout(() => { require('fs').writeFileSync(${JSON.stringify(mark)}, ''); process.exit(0); }, 200));
+       console.log(JSON.stringify({ type: 'system', subtype: 'init', model: 'm' }));
+       setTimeout(() => {}, 60000);`,
+    );
+    const ac = new AbortController();
+    const p = runPrompt('claude-code', { prompt: 'x', cwd: dir, binary: bin, signal: ac.signal }, () => ac.abort());
+    await expect(p).rejects.toThrow('Cancelled');
+    expect(existsSync(mark)).toBe(true);
   });
 
   it('reports CLI errors, non-zero exits and cancellation', async () => {

@@ -6,6 +6,7 @@ import { MarkdownView } from '@kaizen/notes/markdown';
 import { notesApi } from '@kaizen/notes/api';
 import { PROVIDER_INFO, type ProviderId } from '@kaizen/llm/types';
 import type server from './server';
+import { RunChangesView } from './changes';
 import type { RunDetail, RunStatus, RunSummary } from './server';
 
 export const llmApi = moduleClient<typeof server>('llm');
@@ -78,7 +79,7 @@ export function useRun(runId: string) {
 
 export function RunView({ runId, projectId }: { runId: string; projectId?: string | null }) {
   const { toast, navigate } = useShell();
-  const { run, text, error } = useRun(runId);
+  const { run, text, error, reload } = useRun(runId);
   const [copied, setCopied] = useState(false);
 
   if (error) return <p className="text-sm text-red-400">{error}</p>;
@@ -108,6 +109,7 @@ export function RunView({ runId, projectId }: { runId: string; projectId?: strin
             {providerName(run.provider)}
             {run.model ? ` · ${run.model}` : ''}
           </span>
+          {run.write && <Badge tone="accent">can edit files</Badge>}
           {run.contextLabel && <Badge tone="blue">{run.contextLabel}</Badge>}
           <span title={run.createdAt}>{relativeTime(run.createdAt)}</span>
           {run.status === 'done' && (
@@ -150,7 +152,7 @@ export function RunView({ runId, projectId }: { runId: string; projectId?: strin
         <details className="rounded-md border border-border px-3 py-2 text-xs text-muted" open={run.status === 'running'}>
           <summary className="cursor-pointer select-none">
             <Wrench className="mr-1 inline h-3 w-3" />
-            Looked at {run.tools.length} thing{run.tools.length === 1 ? '' : 's'}
+            {run.write ? 'Took' : 'Looked at'} {run.tools.length} {run.write ? 'step' : 'thing'}{run.tools.length === 1 ? '' : 's'}
           </summary>
           <ul className="mt-2 space-y-0.5 font-mono">
             {run.tools.map((t, i) => (
@@ -172,6 +174,8 @@ export function RunView({ runId, projectId }: { runId: string; projectId?: strin
         </div>
       ) : null}
       {run.status === 'running' && text && <span className="inline-block h-4 w-1.5 animate-pulse bg-accent/70" />}
+
+      {run.write && run.status !== 'running' && <RunChangesView run={run} onUndone={() => void reload()} />}
 
       {run.error && (
         <div className="rounded-md border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-400">

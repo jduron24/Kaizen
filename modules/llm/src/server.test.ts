@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,7 +7,7 @@ import { createKernel, type Kernel } from '@kaizen/core';
 import type { KaizenEvent } from '@kaizen/module-sdk';
 import projects from '@kaizen/projects/server';
 import changes from '@kaizen/changes/server';
-import { createLlmModule, type RunDetail, type RunSummary } from './server';
+import { createLlmModule, type RunChanges, type RunDetail, type RunSummary } from './server';
 
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 let dir: string;
@@ -32,6 +32,12 @@ if (args[1] === '/usage') {
 let input = '';
 process.stdin.on('data', (d) => (input += d));
 process.stdin.on('end', () => {
+  const fs = require('fs');
+  if (input.includes('EDIT')) {
+    if (!args.includes('acceptEdits')) { say({ type: 'result', is_error: true, result: 'not allowed to edit' }); process.exit(1); }
+    fs.appendFileSync('index.ts', '// agent\\n');
+    fs.writeFileSync('new.ts', 'agent\\n');
+  }
   if (input.includes('SLOW')) return setTimeout(() => {}, 60000);
   if (input.includes('FAIL')) { say({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Usage limit reached' }); process.exit(1); }
   say({ type: 'system', subtype: 'init', model: 'claude-test' });
@@ -148,6 +154,46 @@ describe('llm hub', () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(await call('cancel', { runId })).toBe(true);
     expect((await waitFor(runId)).status).toBe('cancelled');
+  });
+
+  it("lets an agent edit files, shows its changes, and undoes them without losing yours", async () => {
+    const file = (f: string) => join(dir, 'app', f);
+    const { runId } = await call<{ runId: string }>('ask', { task: 'agent', write: true, projectId, prompt: 'EDIT it' });
+    const run = await waitFor(runId);
+    expect(run).toMatchObject({ status: 'done', write: true, filesChanged: 2, undoneAt: null });
+    expect(readFileSync(file('index.ts'), 'utf8')).toBe('export const a = 2;\n// agent\n');
+
+    const { files, sinceStart } = await call<RunChanges>('changes', { id: runId });
+    expect(sinceStart).toBe(false);
+    expect(files.map((f) => [f.newPath, f.additions, f.deletions])).toEqual([['index.ts', 1, 0], ['new.ts', 1, 0]]);
+
+    writeFileSync(file('new.ts'), 'mine now\n');
+    expect(await call('undo', { id: runId })).toEqual({ state: 'changed-since', files: ['new.ts'] });
+    writeFileSync(file('new.ts'), 'agent\n');
+    expect(await call('undo', { id: runId })).toEqual({ state: 'undone', files: 2 });
+    expect(readFileSync(file('index.ts'), 'utf8')).toBe('export const a = 2;\n'); // your uncommitted edit survived
+    expect(existsSync(file('new.ts'))).toBe(false);
+    await expect(call('undo', { id: runId })).rejects.toThrow('already undone');
+  });
+
+  it('allows one editing run per project, and records what a stopped run changed', async () => {
+    const ask = () => call<{ runId: string }>('ask', { task: 'agent', write: true, projectId, prompt: 'EDIT SLOW' });
+    const { runId } = await ask();
+    await expect(ask()).rejects.toThrow('Another run is changing this project');
+    for (let i = 0; i < 200 && !existsSync(join(dir, 'app', 'new.ts')); i++) await new Promise((r) => setTimeout(r, 20));
+    await call('cancel', { runId });
+    expect(await waitFor(runId)).toMatchObject({ status: 'cancelled', filesChanged: 2 });
+    expect(await call('undo', { id: runId })).toMatchObject({ state: 'undone' });
+  });
+
+  it('only lets agents edit, and only in a git project', async () => {
+    await expect(call('ask', { write: true, projectId, prompt: 'EDIT' })).rejects.toThrow('Only agents can edit');
+    await expect(call('ask', { task: 'agent', write: true, prompt: 'EDIT' })).rejects.toThrow('Only agents can edit');
+    expect(await waitFor((await call<{ runId: string }>('ask', { projectId, prompt: 'EDIT' })).runId)).toMatchObject({ status: 'error', write: false });
+
+    mkdirSync(join(dir, 'plain'));
+    const plain = (await k.invoke('projects', 'add', { path: join(dir, 'plain') })) as { id: string };
+    await expect(call('ask', { task: 'agent', write: true, projectId: plain.id, prompt: 'EDIT' })).rejects.toThrow("isn't a git repository");
   });
 
   it('uses model profiles and refuses providers that are not connected', async () => {

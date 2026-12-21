@@ -41,3 +41,4 @@ export {
   type UpdatePlan,
   type AppliedUpdate,
 } from './update';
+export { startSnapshot, takeTree, snapshotDiff, countChanges, undoChanges, type Snapshot, type UndoResult } from './snapshot';

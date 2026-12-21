@@ -13,12 +13,12 @@ export async function status(cwd: string): Promise<WorkingTreeStatus> {
 }
 
 /** Run a diff; if it's too large, fall back to per-file stats. */
-async function diffOrStats(cwd: string, args: string[]): Promise<FileDiff[]> {
+export async function diffOrStats(cwd: string, args: string[], env?: Record<string, string>): Promise<FileDiff[]> {
   try {
-    return parseDiff(await git(cwd, [...args.slice(0, 1), ...DIFF_FLAGS, ...args.slice(1)], { maxBuffer: MAX_DIFF_BYTES, timeoutMs: 15_000 }));
+    return parseDiff(await git(cwd, [...args.slice(0, 1), ...DIFF_FLAGS, ...args.slice(1)], { maxBuffer: MAX_DIFF_BYTES, timeoutMs: 15_000, env }));
   } catch (err) {
     if (!(err instanceof ExecError && err.tooLarge)) throw err;
-    const stat = await git(cwd, [args[0]!, '--numstat', '-z', '-M', ...args.slice(1)]);
+    const stat = await git(cwd, [args[0]!, '--numstat', '-z', '-M', ...args.slice(1)], { env });
     return parseNumstat(stat);
   }
 }

@@ -10,6 +10,9 @@ function toolDetail(input: Json): string {
   return String(v).slice(0, 200);
 }
 
+/** Codex reports edits as [{ path, kind }]. */
+const changedPaths = (v: unknown) => (Array.isArray(v) ? v.map((c) => str(obj(c)['path'])).filter(Boolean).join(', ') : '');
+
 const WINDOW_NAMES: Record<string, string> = { five_hour: '5-hour', seven_day: '7-day', seven_day_opus: '7-day (Opus)' };
 
 export function parseClaudeLimits(info: Json): LimitWindow[] {
@@ -127,7 +130,7 @@ export function createCodexParser() {
         } else if (item['type'] === 'command_execution') {
           out.push({ type: 'tool', name: 'shell', detail: str(item['command']).slice(0, 200) });
         } else if (item['type'] === 'file_change') {
-          out.push({ type: 'tool', name: 'edit', detail: JSON.stringify(item['changes'] ?? '').slice(0, 200) });
+          out.push({ type: 'tool', name: 'edit', detail: changedPaths(item['changes']).slice(0, 200) });
         }
         break;
       case 'turn.completed': {

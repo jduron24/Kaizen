@@ -18,7 +18,7 @@
 | **Projects** | Register local repos and remotes; one home page per project | Add repo, set status, link GitHub, pin to Today |
 | **Notes & Architecture** | Markdown notes, architecture decision records (ADRs), Mermaid/diagram notes, all attached to a project | "Why did we pick Postgres?", system diagram, onboarding notes |
 | **LLM Hub** | Connect your **Claude (Pro/Max)** and **ChatGPT (Codex)** subscriptions through their official CLIs, check login status, choose a default model for each task, track runs and usage limits | Check Claude Code is logged in, choose Codex for reviews, see this week's runs |
-| **Agents** | Define agents (prompt + model + tools/MCP + scope) and run them on a project; they work in an isolated git worktree | "Write tests for module X" → you review the diff → approve or reject |
+| **Agents** | Define agents (prompt + model + tools/MCP + scope) and run them on a project; they edit the project folder, with a snapshot taken first | "Write tests for module X" → you review the diff → commit it or undo the run |
 | **Changes** | Read-only git view: working tree, branches, diffs, commits, PRs | Review a diff, leave a note on a commit, open a PR on GitHub |
 | **Today (dashboard)** | Widgets that modules provide, shown in one view | Active projects, pending agent diffs, today's intent, open PRs |
 
@@ -39,7 +39,7 @@ Kaizen is a **desktop app** (Electron), not a web app. Launching it opens its ow
 │  Module registry · Event bus · Job runner (agent runs)                │
 │  Git adapter (simple-git, read-only)                                  │
 │  LLM adapter: runs `claude -p` / `codex exec` (stream JSON)           │
-│  Agent runner: same CLIs, run in git worktrees                        │
+│  Agent runner: same CLIs, in the project folder, with undo            │
 │  SQLite (node:sqlite) · MD files · no secrets stored                  │
 └───────────────────────────────────────────────────────────────────────┘
 ```
@@ -68,7 +68,7 @@ Modules talk to each other only through the **event bus** (`agent.run.completed`
 
 ### LLM access: subscriptions only
 Kaizen uses **no API keys**. It runs the official CLIs, which are already logged in with your subscriptions:
-- **Claude Code** (Claude Pro/Max): `claude -p "<task>" --output-format stream-json`, run in the project's folder or worktree.
+- **Claude Code** (Claude Pro/Max): `claude -p "<task>" --output-format stream-json`, run in the project's folder.
 - **Codex** (ChatGPT Plus/Pro): `codex exec --json "<task>"`, or the Codex TypeScript SDK, which wraps the CLI and uses its login.
 
 Rules:
@@ -79,7 +79,7 @@ Rules:
 
 ### The "no coding" constraint in code
 - The diff and file viewers are read-only components, and no module receives a write-capable editor.
-- Agents are the only thing that writes code, and only inside a **separate git worktree/branch**. You review the result and either merge it or discard it.
+- Agents are the only thing that writes code, and only agents you've set to "can edit". They edit the project folder directly; Kaizen snapshots it first, shows what the run changed, and can undo it. Kaizen's agents never commit: you decide what goes in.
 
 ## 4. Data model (first pass)
 - `projects` (id, name, path, remote_url, status, tags, pinned)
@@ -91,7 +91,7 @@ Rules:
 
 ## 5. Roadmap
 
-**Status:** Phases 0–3 are done; Phase 4 is in progress: agent builder + sync to Claude Code/Codex + run in Kaizen are done, worktree hand-offs are next (2026-12-20).
+**Status:** Phases 0–3 are done; Phase 4 is in progress: agent builder + sync to Claude Code/Codex + run in Kaizen + editing files with review and undo are done (2026-12-21).
 
 | Phase | Deliverable | "Done" means |
 |---|---|---|
@@ -99,7 +99,7 @@ Rules:
 | **1. Projects + Notes** | Add repos, project pages, markdown notes/ADRs, Mermaid rendering | You'd use it daily for architecture notes |
 | **2. Changes (read-only git)** | Branch/status/commit list and diff viewer for each project, plus GitHub PRs | You can review your day's changes without opening the IDE |
 | **3. LLM Hub** | Find the installed CLIs and check they're logged in, model profiles, run and usage tracking, "ask about this project/diff" | Every LLM call goes through your subscriptions, routed here |
-| **4. Agents** | Agent builder (Claude Code or Codex as the engine), runs in worktrees, live log stream, diff review → merge/discard | You hand off a real task and approve the output |
+| **4. Agents** | Agent builder (Claude Code or Codex as the engine), runs that edit the project, live log stream, diff review → commit/undo | You hand off a real task and approve the output |
 | **5. Insight & sharing** | Commit and cycle-time insights, AI weekly review, signed `.dmg` + auto-update, global hotkey and tray polish, docs for module authors | Someone else can install it and write a module |
 
 Get each phase into your daily use before starting the next one; using it yourself is the real test.
@@ -117,3 +117,4 @@ See the conversation / decisions log below.
 - **2026-12-20 (Phase 4, part 1):** agents are defined once in Kaizen and synced into the tools you code with: a Claude Code **subagent** (`~/.claude/agents/<name>.md`, with tool limits and a model) and a Codex **skill** (`~/.codex/skills/<name>/SKILL.md`). Both tools were verified to load the generated files. Agents are global by default and can be scoped to projects. Sync is off until you switch it on for each tool. Kaizen records a fingerprint of every file it writes and never touches a file it didn't write. A file edited elsewhere is never overwritten silently: you can import the edits or overwrite them. When Kaizen runs an agent itself, it uses the agent's preferred engine and falls back to the other subscription if that one isn't connected or is at ≥95% of a plan limit. Security fix found by dogfooding: in read-only runs Claude Code no longer gets a blanket `Read` allow rule, so it can't read outside the project (verified). Codex's sandbox can't limit reads, so it is told to stay in the project; that's a soft limit, and the UI says so.
 - **2026-12-21 (Plan usage in the left bar):** plan limits are read from the CLIs without sending a prompt: Claude Code's `/usage` command and Codex's app server (`account/rateLimits/read`, marked experimental). They refresh on launch, on window focus, after runs, and every 5 minutes while visible, at most once a minute. The meter shows the limit closest to running out. `/usage` is human-readable text, so if it can't be parsed Kaizen keeps the last reading and says how old it is, and it stops asking a Claude version that doesn't know the command. Modules can add to the left bar through the new `nav.footer` extension point.
 - **2026-12-21 (Update from main):** the first deliberate exception to read-only git. The Repository card can bring the main branch into the current branch. It fetches main, tests the merge in memory (`git merge-tree`), and only merges after you confirm. It uses merge rather than rebase, never pushes, and can be undone until the branch changes or is pushed. It refuses when there are uncommitted changes, conflicts, another git operation in progress, or ignored files that would be overwritten. The code is isolated in `packages/git/src/update.ts` and takes no git commands or free-form targets from callers; everything else still goes through the read-only wrapper.
+- **2026-12-21 (Agents can edit files):** agents set to "can edit" now change files directly in the project folder, replacing the earlier plan to use a separate worktree per run. Direct edits are simpler for one person: the agent sees uncommitted work and installed dependencies, and you control what gets committed. To keep uncommitted work safe, Kaizen snapshots the project before and after each run, using its own index and object store in the data folder (`packages/git/src/snapshot.ts`), so the repo's index, objects and branches aren't touched. The run page shows what changed and can undo it, all or nothing; undo refuses if any of those files changed again. One editing run per project at a time. Verified limits: Claude Code gets no shell and can't write outside the project or into `.git`; Codex can run commands, but can't commit, use the network, or write outside the project and temp folders. Not covered: files git ignores, nested repositories, and telling your own edits apart from the agent's if you edit during a run. Snapshots are kept for 14 days. "Ask" is still read-only.

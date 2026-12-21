@@ -35,12 +35,12 @@ packages/core         Kernel: SQLite (node:sqlite), migrations, event bus, setti
 packages/module-sdk   The module contract: defineServerModule / defineClientModule, typed clients, extension points
 packages/ui           Shared React components (Button, Card, Tabs, useQuery, ErrorBoundary, …)
 packages/llm          Claude Code / Codex CLI adapters: detection, login checks, streaming runs (subscriptions only)
-packages/git          Read-only git (allow-listed commands; `update.ts` is the one exception) + diff/status parsers + GitHub PRs via `gh`
+packages/git          Read-only git (allow-listed commands; `update.ts` is the one exception) + diff/status parsers + GitHub PRs via `gh` + snapshots for undoing agent runs
 modules/today         Today dashboard
 modules/projects      Projects: register repos, git summary, update a branch from main, project pages with tabs
 modules/changes       Read-only working tree, history, branches, diffs, PRs, and a daily review of your commits
 modules/llm           LLM Hub: subscriptions + plan limits, model profiles, usage, and "Ask" about a project, commit, PR or diff
-modules/agents        Agents: define once, sync to Claude Code (subagent) and Codex (skill), try them on a project
+modules/agents        Agents: define once, sync to Claude Code (subagent) and Codex (skill), run them on a project (they can edit files, with review and undo)
 modules/notes         Notes, ADRs and Mermaid diagrams as markdown files, with full-text search
 ```
 
@@ -71,7 +71,7 @@ Modules extend each other through **extension points**. For example, Notes adds 
 extensions: [{ point: 'project.tab', id: 'architecture', title: 'Architecture', component: ArchitectureTab }]
 ```
 
-Existing points: `project.tab`, `project.overview`, `settings.section`, `nav.footer` (small widgets at the bottom of the left bar). Server halves can call each other with `ctx.invoke('projects', 'resolve', { id })`. Server code gets Electron features (folder picker, Finder, browser, open in editor) through `ctx.host`, so modules never import Electron.
+Existing points: `project.tab`, `project.overview`, `settings.section`, `nav.footer` (small widgets at the bottom of the left bar). Server halves can call each other with `ctx.invoke('projects', 'resolve', { id })`. Server code gets Electron features (folder picker, Finder, browser, open in editor or terminal) through `ctx.host`, so modules never import Electron.
 
 Notes live in `<data folder>/notes/<projectId | inbox>/*.md`. Edit them anywhere: Kaizen watches the folder.
 
