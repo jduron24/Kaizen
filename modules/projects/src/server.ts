@@ -2,7 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 import { defineServerModule } from '@kaizen/module-sdk';
-import { repoRoot, summarize, type GitSummary } from '@kaizen/git';
+import {
+  applyUpdate,
+  canUndoUpdate,
+  prepareUpdate,
+  repoRoot,
+  summarize,
+  undoUpdate,
+  updateStatus,
+  type AppliedUpdate,
+  type GitSummary,
+  type UpdatePlan,
+  type UpdateStatus,
+} from '@kaizen/git';
 
 export type ProjectStatus = 'active' | 'paused' | 'archived';
 const STATUSES: ProjectStatus[] = ['active', 'paused', 'archived'];
@@ -114,6 +126,9 @@ export default defineServerModule({
       if (!row) throw new Error('Project not found');
       return toProject(row);
     }
+
+    // The last update per project, kept so Undo survives leaving the page or restarting.
+    const lastUpdate = (id: string) => ctx.settings.get<AppliedUpdate | null>(`lastUpdate.${id}`, null);
 
     const procedures = {
       list({ includeArchived = true }: { includeArchived?: boolean } = {}): Project[] {
@@ -228,6 +243,36 @@ export default defineServerModule({
         if (!g?.webUrl) throw new Error('This project has no web remote');
         await ctx.host.openExternal(g.webUrl);
         return true as const;
+      },
+
+      /** How the current branch compares with the main branch. Local and quick; `null` if it isn't a git repo. */
+      async branchUpdate({ id }: { id: string }): Promise<(UpdateStatus & { canUndo: boolean }) | null> {
+        const p = find(id);
+        const s = await updateStatus(p.path);
+        const last = lastUpdate(p.id);
+        return s && { ...s, canUndo: last ? await canUndoUpdate(p.path, last) : false };
+      },
+
+      /** Fetch the main branch and test the merge, without touching the working tree. */
+      checkBranchUpdate: ({ id }: { id: string }): Promise<UpdatePlan> => prepareUpdate(find(id).path),
+
+      /** Merge the main branch into the current one, exactly as checked. Never pushes. */
+      async applyBranchUpdate({ id, branch, head, target }: { id: string; branch: string; head: string; target: string }): Promise<AppliedUpdate> {
+        const p = find(id);
+        const applied = await applyUpdate(p.path, { branch, head, target });
+        ctx.settings.set(`lastUpdate.${p.id}`, applied);
+        ctx.events.emit('project.branch.updated', { id: p.id, name: p.name, branch: applied.branch, from: applied.base });
+        return applied;
+      },
+
+      async undoBranchUpdate({ id }: { id: string }): Promise<true> {
+        const p = find(id);
+        const last = lastUpdate(p.id);
+        if (!last) throw new Error('Nothing to undo');
+        await undoUpdate(p.path, last);
+        ctx.settings.set(`lastUpdate.${p.id}`, null);
+        ctx.events.emit('project.branch.update-undone', { id: p.id, name: p.name, branch: last.branch });
+        return true;
       },
 
       getEditorApp: () => ctx.settings.get('editorApp', 'Visual Studio Code'),

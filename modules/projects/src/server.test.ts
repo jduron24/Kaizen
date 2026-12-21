@@ -126,3 +126,29 @@ describe('projects', () => {
     expect(openExternal).toHaveBeenCalledWith('https://github.com/acme/web');
   });
 });
+
+describe('updating a branch from main', () => {
+  it('checks, merges, remembers the undo, and reports each step', async () => {
+    const repo = makeRepo('app');
+    gitIn(repo, 'config', 'user.name', 'Test');
+    gitIn(repo, 'config', 'user.email', 't@example.com');
+    gitIn(repo, 'branch', 'feature');
+    writeFileSync(join(repo, 'new.txt'), 'from main\n');
+    gitIn(repo, 'add', '.');
+    gitIn(repo, 'commit', '-q', '-m', 'On main');
+    gitIn(repo, 'checkout', '-q', 'feature');
+    const { id } = await call<Project>('add', { path: repo });
+
+    expect(await call('branchUpdate', { id })).toMatchObject({ branch: 'feature', base: 'main', behind: 1, canUndo: false });
+    await expect(call('undoBranchUpdate', { id })).rejects.toThrow('Nothing to undo');
+    const plan = await call<{ state: string }>('checkBranchUpdate', { id });
+    expect(plan.state).toBe('ready');
+    await call('applyBranchUpdate', { id, ...plan });
+    expect(await call('branchUpdate', { id })).toMatchObject({ behind: 0, canUndo: true });
+    await call('undoBranchUpdate', { id });
+    expect(await call('branchUpdate', { id })).toMatchObject({ behind: 1, canUndo: false });
+
+    const events = (await k.invoke('system', 'recentEvents', 10)) as { type: string }[];
+    expect(events.map((e) => e.type)).toEqual(expect.arrayContaining(['project.branch.updated', 'project.branch.update-undone']));
+  });
+});

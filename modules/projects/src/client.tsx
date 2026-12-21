@@ -14,7 +14,6 @@ import {
 import {
   defineClientModule,
   errorMessage,
-  moduleClient,
   useCrumbs,
   useExtensions,
   useKaizenEvents,
@@ -36,13 +35,14 @@ import {
   shortPath,
   useQuery,
 } from '@kaizen/ui';
-import type server from './server';
 import type { Project, ProjectDetail, ProjectStatus } from './server';
 import type { GitSummary } from '@kaizen/git';
+import { BranchUpdate } from './BranchUpdate';
+import { projectsApi } from './api';
 
 export type { Project, ProjectDetail } from './server';
 
-export const projectsApi = moduleClient<typeof server>('projects');
+export { projectsApi } from './api';
 const api = projectsApi;
 
 /**
@@ -292,8 +292,9 @@ function OverviewTab({ project, onChange }: { project: ProjectDetail; onChange()
             <dl className="space-y-2.5 text-[13px]">
               <div className="flex justify-between gap-3">
                 <dt className="text-muted">Branch</dt>
-                <dd className="font-mono">{g.branch ?? 'detached'}</dd>
+                <dd className="min-w-0 truncate font-mono" title={g.branch ?? undefined}>{g.branch ?? 'detached'}</dd>
               </div>
+              <BranchUpdate projectId={project.id} onChanged={onChange} />
               <div className="flex justify-between gap-3">
                 <dt className="text-muted">Working tree</dt>
                 <dd className={g.changes ? 'text-accent' : 'text-emerald-400'}>

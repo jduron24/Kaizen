@@ -35,9 +35,9 @@ packages/core         Kernel: SQLite (node:sqlite), migrations, event bus, setti
 packages/module-sdk   The module contract: defineServerModule / defineClientModule, typed clients, extension points
 packages/ui           Shared React components (Button, Card, Tabs, useQuery, ErrorBoundary, …)
 packages/llm          Claude Code / Codex CLI adapters: detection, login checks, streaming runs (subscriptions only)
-packages/git          Read-only git (allow-listed commands) + diff/status parsers + GitHub PRs via `gh`
+packages/git          Read-only git (allow-listed commands; `update.ts` is the one exception) + diff/status parsers + GitHub PRs via `gh`
 modules/today         Today dashboard
-modules/projects      Projects: register repos, read-only git summary, project pages with tabs
+modules/projects      Projects: register repos, git summary, update a branch from main, project pages with tabs
 modules/changes       Read-only working tree, history, branches, diffs, PRs, and a daily review of your commits
 modules/llm           LLM Hub: subscriptions + plan limits, model profiles, usage, and "Ask" about a project, commit, PR or diff
 modules/agents        Agents: define once, sync to Claude Code (subagent) and Codex (skill), try them on a project

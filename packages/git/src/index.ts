@@ -31,3 +31,13 @@ export {
   type LogOptions,
 } from './repo';
 export { listPullRequests, pullRequest, type PullRequest, type PullRequestDetail } from './github';
+export {
+  updateStatus,
+  prepareUpdate,
+  applyUpdate,
+  canUndoUpdate,
+  undoUpdate,
+  type UpdateStatus,
+  type UpdatePlan,
+  type AppliedUpdate,
+} from './update';
