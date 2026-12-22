@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { CheckCircle2, Copy, ExternalLink, GitBranch, GitPullRequest, NotebookPen, RefreshCw, Sparkles } from 'lucide-react';
-import { errorMessage, moduleClient, useShell } from '@kaizen/module-sdk/client';
+import { errorMessage, moduleClient, useKaizenEvents, useShell } from '@kaizen/module-sdk/client';
 import { Badge, Button, EmptyState, Select, Spinner, relativeTime, useQuery } from '@kaizen/ui';
-import type { ProjectDetail } from '@kaizen/projects/client';
+import { projectsApi, type ProjectDetail } from '@kaizen/projects/client';
 import { notesApi } from '@kaizen/notes/api';
 import { MarkdownView } from '@kaizen/notes/markdown';
 import type { ChangeCode, Commit, FileDiff, StatusEntry } from '@kaizen/git';
@@ -419,12 +419,31 @@ export function HistoryView({
 // ── Branches ─────────────────────────────────────────────────────────────────
 
 export function BranchesView({ project, base }: { project: ProjectDetail; base: string }) {
-  const { navigate } = useShell();
+  const { navigate, toast } = useShell();
   const [showRemote, setShowRemote] = useState(false);
+  const [switching, setSwitching] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   const q = useQuery(() => api.branches({ projectId: project.id }), [project.id]);
+  useKaizenEvents((e) => {
+    if (e.type.startsWith('project.branch.') && (e.payload as { id?: string }).id === project.id) q.reload();
+  });
   if (q.error) return <p className="text-sm text-red-400">{q.error}</p>;
   if (!q.data) return <Spinner />;
   const list = q.data.filter((b) => showRemote || !b.remote);
+  const local = new Set(q.data.filter((b) => !b.remote).map((b) => b.name));
+
+  async function switchTo(name: string, remote: boolean) {
+    setSwitching(name);
+    setProblem(null);
+    try {
+      const r = await projectsApi.switchBranch({ id: project.id, name, remote });
+      toast(r.stale ? `On ${r.branch}, as of the last fetch: the remote couldn't be reached.` : `Switched to ${r.branch}`);
+    } catch (err) {
+      setProblem(errorMessage(err));
+    } finally {
+      setSwitching(null);
+    }
+  }
 
   return (
     <div>
@@ -437,6 +456,7 @@ export function BranchesView({ project, base }: { project: ProjectDetail; base: 
           Show remote branches
         </label>
       </Toolbar>
+      {problem && <p className="mb-3 select-text whitespace-pre-wrap text-xs text-red-400">{problem}</p>}
       <div className="overflow-hidden rounded-lg border border-border">
         <table className="w-full text-left text-[13px]">
           <thead className="bg-panel text-xs text-muted">
@@ -445,6 +465,7 @@ export function BranchesView({ project, base }: { project: ProjectDetail; base: 
               <th className="px-3 py-2 font-medium">Tracking</th>
               <th className="px-3 py-2 font-medium">Last commit</th>
               <th className="px-3 py-2 text-right font-medium">Updated</th>
+              <th className="px-3 py-2" />
             </tr>
           </thead>
           <tbody className="divide-y divide-border/60">
@@ -468,7 +489,22 @@ export function BranchesView({ project, base }: { project: ProjectDetail; base: 
                   {b.gone && <Badge tone="red" className="ml-1.5">gone</Badge>}
                 </td>
                 <td className="max-w-md truncate px-3 py-2 text-fg/80">{b.subject}</td>
-                <td className="px-3 py-2 text-right text-xs text-muted">{relativeTime(b.date)}</td>
+                <td className="whitespace-nowrap px-3 py-2 text-right text-xs text-muted">{relativeTime(b.date)}</td>
+                <td className="px-3 py-1 text-right">
+                  {!b.current && !(b.remote && local.has(b.name.slice(b.name.indexOf('/') + 1))) && (
+                    <Button
+                      size="sm"
+                      disabled={switching !== null}
+                      title={`Switch to ${b.name}. Uncommitted changes come with you.`}
+                      onClick={(e) => {
+                        e.stopPropagation(); // the row opens the branch's history
+                        void switchTo(b.name, b.remote);
+                      }}
+                    >
+                      {switching === b.name ? 'Switching…' : 'Switch'}
+                    </Button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

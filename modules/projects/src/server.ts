@@ -4,14 +4,21 @@ import { basename, isAbsolute } from 'node:path';
 import { defineServerModule } from '@kaizen/module-sdk';
 import {
   applyUpdate,
+  branchList,
   canUndoUpdate,
+  createBranch,
+  fetchBranches,
   prepareUpdate,
   repoRoot,
   summarize,
+  switchBranch,
   undoUpdate,
   updateStatus,
   type AppliedUpdate,
+  type BranchList,
+  type BranchRef,
   type GitSummary,
+  type SwitchResult,
   type UpdatePlan,
   type UpdateStatus,
 } from '@kaizen/git';
@@ -278,6 +285,32 @@ export default defineServerModule({
         ctx.settings.set(`lastUpdate.${p.id}`, null);
         ctx.events.emit('project.branch.update-undone', { id: p.id, name: p.name, branch: last.branch });
         return true;
+      },
+
+      /** Local and remote branches, as of the last fetch. `null` if there's no git repository with commits. */
+      branches: ({ id }: { id: string }): Promise<BranchList | null> => branchList(find(id).path),
+
+      /** Ask the remotes for new branches, then list them. */
+      async refreshBranches({ id }: { id: string }): Promise<BranchList | null> {
+        const p = find(id);
+        await fetchBranches(p.path);
+        return branchList(p.path);
+      },
+
+      /** Switch the project folder to another branch. Uncommitted changes come along, or it refuses. */
+      async switchBranch({ id, name, remote = false }: { id: string; name: string; remote?: boolean }): Promise<SwitchResult> {
+        const p = find(id);
+        const r = await switchBranch(p.path, { name, remote: Boolean(remote) });
+        ctx.events.emit('project.branch.switched', { id: p.id, name: p.name, branch: r.branch });
+        return r;
+      },
+
+      /** Create a local branch. `base` null means the current commit. Never pushes. */
+      async createBranch({ id, name, base, switchTo = true }: { id: string; name: string; base: BranchRef | null; switchTo?: boolean }): Promise<{ branch: string }> {
+        const p = find(id);
+        const r = await createBranch(p.path, { name, base: base && { name: base.name, remote: Boolean(base.remote) }, switchTo: Boolean(switchTo) });
+        ctx.events.emit('project.branch.created', { id: p.id, name: p.name, branch: r.branch, from: base?.name ?? null, switched: Boolean(switchTo) });
+        return r;
       },
 
       getEditorApp: () => ctx.settings.get('editorApp', 'Visual Studio Code'),

@@ -1,6 +1,5 @@
 /**
- * The one place Kaizen changes a repository: bring the main branch into the branch you're on, and undo that.
- * Everything else goes through the read-only `git()` in git.ts.
+ * Bring the main branch into the branch you're on, and undo that.
  *
  * Nothing here takes a git command or a target from the caller. It never pushes, never rebases, and never
  * leaves a half-finished merge: conflicts are found in memory (`merge-tree`) before any file is touched.
@@ -10,6 +9,7 @@ import { join } from 'node:path';
 import { ExecError, run } from './exec';
 import { assertHash, assertRef, git, tryGit } from './git';
 import { repoRoot } from './summary';
+import { ENV, currentBranch, exclusive, fetchBranch, findBase, gitWrite, operationInProgress, resolveRef, rootOf, type Base } from './write';
 
 export interface UpdateStatus {
   /** Current branch; null when HEAD is detached. */
@@ -37,65 +37,11 @@ export interface AppliedUpdate {
   after: string;
 }
 
-interface Base {
-  name: string;
-  ref: string;
-  remote: boolean;
-}
-
-const ENV = {
-  GIT_TERMINAL_PROMPT: '0',
-  SSH_ASKPASS_REQUIRE: 'never',
-  GIT_EDITOR: 'true',
-  GIT_MERGE_AUTOEDIT: 'no',
-  LC_ALL: 'C',
-};
-
-/** Private on purpose: callers get the operations below, never raw git. */
-function gitWrite(cwd: string, args: string[], timeoutMs: number): Promise<string> {
-  return run('git', ['-c', 'core.quotepath=off', '-c', 'color.ui=never', '-C', cwd, ...args], { timeoutMs, env: ENV });
-}
-
-async function rootOf(path: string): Promise<string> {
-  const root = await repoRoot(path);
-  if (!root) throw new Error('Not a git repository');
-  return root;
-}
-
-const currentBranch = async (root: string) => (await tryGit(root, ['symbolic-ref', '--short', '-q', 'HEAD'])) || null;
-const resolveRef = async (root: string, ref: string) => (await tryGit(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) || null;
-
-/** The main branch: what origin calls its default, else main/master on origin, else a local main/master. */
-async function findBase(root: string): Promise<Base | null> {
-  const originHead = await tryGit(root, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD']);
-  const names = [originHead?.replace(/^origin\//, ''), 'main', 'master'].filter((n): n is string => Boolean(n));
-  for (const name of names) {
-    const ref = `refs/remotes/origin/${assertRef(name)}`;
-    if (await resolveRef(root, ref)) return { name, ref, remote: true };
-  }
-  for (const name of ['main', 'master']) {
-    const ref = `refs/heads/${name}`;
-    if (await resolveRef(root, ref)) return { name, ref, remote: false };
-  }
-  return null;
-}
-
 const countBehind = async (root: string, target: string) => Number(await tryGit(root, ['rev-list', '--count', `HEAD..${target}`])) || 0;
 
 async function blockedReason(root: string): Promise<string | null> {
-  const gitDir = await tryGit(root, ['rev-parse', '--absolute-git-dir']);
-  if (gitDir) {
-    const busy: [string, string][] = [
-      ['MERGE_HEAD', 'merge'],
-      ['rebase-merge', 'rebase'],
-      ['rebase-apply', 'rebase'],
-      ['CHERRY_PICK_HEAD', 'cherry-pick'],
-      ['REVERT_HEAD', 'revert'],
-      ['BISECT_LOG', 'bisect'],
-    ];
-    const op = busy.find(([file]) => existsSync(join(gitDir, file)));
-    if (op) return `A ${op[1]} is in progress. Finish it in your editor or terminal first.`;
-  }
+  const op = await operationInProgress(root);
+  if (op) return op;
   // Untracked files don't block: git never overwrites them.
   const changed = await git(root, ['status', '--porcelain=v1', '--untracked-files=no']);
   return changed.trim() ? 'Commit or stash your changes first.' : null;
@@ -142,18 +88,7 @@ async function trialMerge(root: string, head: string, target: string): Promise<{
 export async function prepareUpdate(path: string): Promise<UpdatePlan> {
   const root = await rootOf(path);
   const { branch, base, head } = await readyBranch(root);
-  if (base.remote) {
-    try {
-      await gitWrite(
-        root,
-        ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--no-auto-maintenance', 'origin', `+refs/heads/${base.name}:${base.ref}`],
-        60_000,
-      );
-    } catch (err) {
-      const why = err instanceof Error ? err.message.split('\n').filter(Boolean).at(-1) : '';
-      throw new Error(`Couldn't get the latest ${base.name} from origin. Check your connection and git login.${why ? ` (${why.slice(0, 200)})` : ''}`);
-    }
-  }
+  if (base.remote) await fetchBranch(root, 'origin', base.name);
   const target = await resolveRef(root, base.ref);
   if (!target) throw new Error(`Couldn't read ${base.name}.`);
   const commits = await countBehind(root, target);
@@ -181,17 +116,6 @@ async function assertNothingOverwritten(root: string, head: string, tree: string
   const clash = added.filter((f) => !gone.has(f.toLowerCase()) && exists(join(root, f)));
   if (clash.length) {
     throw new Error(`This would overwrite files that aren't in git: ${clash.slice(0, 5).join(', ')}${clash.length > 5 ? '…' : ''}. Move them first.`);
-  }
-}
-
-const busy = new Set<string>();
-async function exclusive<T>(root: string, fn: () => Promise<T>): Promise<T> {
-  if (busy.has(root)) throw new Error('Kaizen is already updating this repository.');
-  busy.add(root);
-  try {
-    return await fn();
-  } finally {
-    busy.delete(root);
   }
 }
 

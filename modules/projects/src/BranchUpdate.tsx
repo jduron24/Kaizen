@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { GitMerge, RefreshCw, Undo2 } from 'lucide-react';
-import { errorMessage, useShell } from '@kaizen/module-sdk/client';
+import { errorMessage, useKaizenEvents, useShell } from '@kaizen/module-sdk/client';
 import { Button, useQuery } from '@kaizen/ui';
 import type { UpdatePlan } from '@kaizen/git';
 import { projectsApi as api } from './api';
@@ -27,6 +27,10 @@ export function BranchUpdate({ projectId, onChanged }: { projectId: string; onCh
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
   }, [reload]);
+
+  useKaizenEvents((e) => {
+    if ((e.type === 'project.branch.switched' || e.type === 'project.branch.created') && (e.payload as { id?: string }).id === projectId) reload();
+  });
 
   const s = q.data;
   const branch = s?.branch;

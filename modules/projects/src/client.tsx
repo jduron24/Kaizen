@@ -39,6 +39,7 @@ import {
 import type { Project, ProjectDetail, ProjectStatus } from './server';
 import type { GitSummary } from '@kaizen/git';
 import { BranchUpdate } from './BranchUpdate';
+import { Branches } from './Branches';
 import { projectsApi } from './api';
 
 export type { Project, ProjectDetail } from './server';
@@ -291,10 +292,7 @@ function OverviewTab({ project, onChange }: { project: ProjectDetail; onChange()
             <p className="text-sm text-muted">Not a git repository.</p>
           ) : (
             <dl className="space-y-2.5 text-[13px]">
-              <div className="flex justify-between gap-3">
-                <dt className="text-muted">Branch</dt>
-                <dd className="min-w-0 truncate font-mono" title={g.branch ?? undefined}>{g.branch ?? 'detached'}</dd>
-              </div>
+              <Branches projectId={project.id} current={g.branch} changes={g.changes} onChanged={onChange} />
               <BranchUpdate projectId={project.id} onChanged={onChange} />
               <div className="flex justify-between gap-3">
                 <dt className="text-muted">Working tree</dt>
@@ -338,7 +336,7 @@ function ProjectDetailView({ id, tabId, rest }: { id: string; tabId: string; res
   const { navigate, toast } = useShell();
   const q = useQuery(() => api.get({ id }), [id]);
   useKaizenEvents((e) => {
-    if (e.type === 'project.updated' && (e.payload as { id: string }).id === id) q.reload();
+    if ((e.type === 'project.updated' || e.type.startsWith('project.branch.')) && (e.payload as { id: string }).id === id) q.reload();
   });
   const extensionTabs = useExtensions('project.tab');
   const tabs = [{ id: 'overview', title: 'Overview' }, ...extensionTabs.map((t) => ({ id: t.id, title: t.title }))];

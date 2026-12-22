@@ -18,6 +18,7 @@ import {
 import {
   countChanges,
   formatDiff,
+  lockRepo,
   repoRoot,
   snapshotDiff,
   startSnapshot,
@@ -291,8 +292,6 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
       const running = new Map<string, AbortController>();
       /** Runs that haven't finished saving yet. */
       const pending = new Set<Promise<void>>();
-      /** Repositories being edited (or undone) right now: one at a time, so changes can be told apart. */
-      const writing = new Set<string>();
 
       const snapshots = join(ctx.dataDir, 'run-snapshots');
       const snapshotOf = (r: Pick<Row, 'id' | 'write_root'>): Snapshot => ({ root: r.write_root!, dir: join(snapshots, r.id) });
@@ -302,12 +301,6 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
       for (const id of await readdir(snapshots)) {
         const row = db.prepare('SELECT created_at FROM llm_runs WHERE id = ?').get(id) as { created_at: string } | undefined;
         if (!row || row.created_at < cutoff) await dropSnapshot(id);
-      }
-
-      function lockRepo(root: string): () => void {
-        if (writing.has(root)) throw new Error('Another run is changing this project. Wait for it to finish.');
-        writing.add(root);
-        return () => writing.delete(root);
       }
 
       async function assertSnapshot(s: Snapshot) {

@@ -209,7 +209,9 @@ describe('llm hub', () => {
   it('allows one editing run per project, and records what a stopped run changed', async () => {
     const ask = () => call<{ runId: string }>('ask', { task: 'agent', write: true, projectId, prompt: 'EDIT SLOW' });
     const { runId } = await ask();
-    await expect(ask()).rejects.toThrow('Another run is changing this project');
+    await expect(ask()).rejects.toThrow('Something else is changing this project');
+    // Nor can you switch branches under it.
+    await expect(k.invoke('projects', 'createBranch', { id: projectId, name: 'x', base: null, switchTo: true })).rejects.toThrow('Something else is changing');
     for (let i = 0; i < 200 && !existsSync(join(dir, 'app', 'new.ts')); i++) await new Promise((r) => setTimeout(r, 20));
     await call('cancel', { runId });
     expect(await waitFor(runId)).toMatchObject({ status: 'cancelled', filesChanged: 2 });

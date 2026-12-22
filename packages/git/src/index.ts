@@ -41,4 +41,15 @@ export {
   type UpdatePlan,
   type AppliedUpdate,
 } from './update';
+export {
+  branchList,
+  fetchBranches,
+  createBranch,
+  switchBranch,
+  type BranchRef,
+  type BranchChoice,
+  type BranchList,
+  type SwitchResult,
+} from './branch';
+export { lockRepo } from './write';
 export { startSnapshot, takeTree, snapshotDiff, countChanges, undoChanges, type Snapshot, type UndoResult } from './snapshot';
