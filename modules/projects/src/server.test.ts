@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -157,5 +157,40 @@ describe('updating a branch from main', () => {
 
     const events = (await k.invoke('system', 'recentEvents', 10)) as { type: string }[];
     expect(events.map((e) => e.type)).toEqual(expect.arrayContaining(['project.branch.updated', 'project.branch.update-undone']));
+  });
+
+  it('uses the web app icon by default, and lets you pick or upload another', async () => {
+    const repo = makeRepo('web');
+    const put = (path: string, body: string) => {
+      mkdirSync(join(repo, path, '..'), { recursive: true });
+      writeFileSync(join(repo, path), body);
+    };
+    const url = (mime: string, body: string) => `data:${mime};base64,${Buffer.from(body).toString('base64')}`;
+    put('app/favicon.ico', 'ICO');
+    put('app/photo.png', 'PHOTO');
+    put('node_modules/x/favicon.svg', 'NO');
+    writeFileSync(join(dir, 'outside.png'), 'SECRET');
+    symlinkSync(join(dir, 'outside.png'), join(repo, 'link.png'));
+    const { id } = await call<Project>('add', { path: repo });
+    const icon = () => call<string | null>('icon', { id });
+
+    expect(await icon()).toBe(url('image/x-icon', 'ICO'));
+    expect(await call('images', { id })).toEqual({ images: ['app/favicon.ico', 'app/photo.png'], best: 'app/favicon.ico' });
+
+    await call('setIcon', { id, icon: { kind: 'file', path: 'app/photo.png' } });
+    expect(await icon()).toBe(url('image/png', 'PHOTO'));
+    expect((await call<ProjectDetail>('get', { id })).icon).toEqual({ kind: 'file', path: 'app/photo.png' });
+    for (const path of ['../outside.png', 'link.png', 'README.md']) await expect(call('setIcon', { id, icon: { kind: 'file', path } })).rejects.toThrow();
+    await expect(call('image', { id, path: '../outside.png' })).rejects.toThrow("isn't in the project");
+    rmSync(join(repo, 'app/photo.png'));
+    expect(await icon()).toBeNull();
+
+    await call('setIcon', { id, icon: { kind: 'upload' }, upload: url('image/png', 'MINE') });
+    expect(await icon()).toBe(url('image/png', 'MINE'));
+    await expect(call('setIcon', { id, icon: { kind: 'upload' }, upload: 'data:text/html;base64,AAAA' })).rejects.toThrow('Invalid image');
+    await call('setIcon', { id, icon: { kind: 'none' } });
+    expect(await icon()).toBeNull();
+    await call('setIcon', { id, icon: { kind: 'auto' } });
+    expect(await icon()).toBe(url('image/x-icon', 'ICO'));
   });
 });

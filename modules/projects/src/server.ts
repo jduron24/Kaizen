@@ -22,9 +22,13 @@ import {
   type UpdatePlan,
   type UpdateStatus,
 } from '@kaizen/git';
+import { findImages, readImage, type FoundImages } from './icon';
 
 export type ProjectStatus = 'active' | 'paused' | 'archived';
 const STATUSES: ProjectStatus[] = ['active', 'paused', 'archived'];
+
+/** `auto` is the web app's own icon if there is one; `none` is a plain folder. */
+export type IconChoice = { kind: 'auto' } | { kind: 'none' } | { kind: 'upload' } | { kind: 'file'; path: string };
 
 export interface Project {
   id: string;
@@ -35,6 +39,7 @@ export interface Project {
   tags: string[];
   pinned: boolean;
   isGit: boolean;
+  icon: IconChoice;
   createdAt: string;
   updatedAt: string;
 }
@@ -53,9 +58,20 @@ interface Row {
   tags: string;
   pinned: number;
   is_git: number;
+  /** Null for automatic, `none`, `file:<path in the project>`, or an uploaded image as a data URL. */
+  icon: string | null;
   created_at: string;
   updated_at: string;
 }
+
+function iconChoice(icon: string | null): IconChoice {
+  if (icon === null) return { kind: 'auto' };
+  if (icon.startsWith('file:')) return { kind: 'file', path: icon.slice(5) };
+  return { kind: icon === 'none' ? 'none' : 'upload' };
+}
+
+/** How long to trust a search for a project's own icon. */
+const ICON_SEARCH_MS = 10 * 60_000;
 
 const toProject = (r: Row): Project => ({
   id: r.id,
@@ -66,6 +82,7 @@ const toProject = (r: Row): Project => ({
   tags: JSON.parse(r.tags) as string[],
   pinned: r.pinned === 1,
   isGit: r.is_git === 1,
+  icon: iconChoice(r.icon),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -122,6 +139,7 @@ export default defineServerModule({
         );
       `,
     },
+    { id: '002-icon', up: 'ALTER TABLE projects ADD COLUMN icon TEXT;' },
   ],
   setup(ctx) {
     const { db } = ctx;
@@ -136,6 +154,15 @@ export default defineServerModule({
 
     // The last update per project, kept so Undo survives leaving the page or restarting.
     const lastUpdate = (id: string) => ctx.settings.get<AppliedUpdate | null>(`lastUpdate.${id}`, null);
+
+    const searches = new Map<string, { at: number; found: Promise<FoundImages> }>();
+    function search(p: Project, fresh = false): Promise<FoundImages> {
+      const last = searches.get(p.id);
+      if (last && !fresh && Date.now() - last.at < ICON_SEARCH_MS) return last.found;
+      const found = findImages(p.path);
+      searches.set(p.id, { at: Date.now(), found });
+      return found;
+    }
 
     const procedures = {
       list({ includeArchived = true }: { includeArchived?: boolean } = {}): Project[] {
@@ -196,6 +223,7 @@ export default defineServerModule({
           tags: [],
           pinned: false,
           isGit: Boolean(root),
+          icon: { kind: 'auto' },
           createdAt: now,
           updatedAt: now,
         };
@@ -226,10 +254,44 @@ export default defineServerModule({
         return next;
       },
 
+      /** The project's icon as a data URL; null to show a folder. */
+      async icon({ id }: { id: string }): Promise<string | null> {
+        const p = find(id);
+        const { icon } = byId.get(p.id) as unknown as Row;
+        if (icon === 'none') return null;
+        if (icon?.startsWith('data:')) return icon;
+        const path = icon ? icon.slice(5) : (await search(p)).best;
+        return path ? readImage(p.path, path).catch(() => null) : null; // moved or deleted since
+      },
+
+      /** The images in the project's folder, to pick an icon from. */
+      images: ({ id }: { id: string }): Promise<FoundImages> => search(find(id), true),
+
+      image: ({ id, path }: { id: string; path: string }): Promise<string> => readImage(find(id).path, text(path, 'path', 4096)),
+
+      /** `upload` is a PNG data URL, needed when the choice is an upload. Nothing is written to the project's folder. */
+      async setIcon({ id, icon, upload }: { id: string; icon: IconChoice; upload?: string }): Promise<true> {
+        const p = find(id);
+        let value: string | null;
+        if (icon.kind === 'auto') value = null;
+        else if (icon.kind === 'none') value = 'none';
+        else if (icon.kind === 'file') {
+          await readImage(p.path, text(icon.path, 'path', 4096));
+          value = `file:${icon.path}`;
+        } else if (icon.kind === 'upload') {
+          if (typeof upload !== 'string' || upload.length > 500_000 || !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(upload)) throw new Error('Invalid image');
+          value = upload;
+        } else throw new Error('Invalid icon');
+        db.prepare('UPDATE projects SET icon = ?, updated_at = ? WHERE id = ?').run(value, new Date().toISOString(), p.id);
+        ctx.events.emit('project.updated', { id: p.id, name: p.name });
+        return true;
+      },
+
       /** Removes the project from Kaizen only; files on disk are never touched. */
       remove({ id }: { id: string }): true {
         const p = find(id);
         db.prepare('DELETE FROM projects WHERE id = ?').run(p.id);
+        searches.delete(p.id);
         ctx.events.emit('project.removed', { id: p.id, name: p.name });
         return true;
       },

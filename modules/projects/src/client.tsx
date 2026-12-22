@@ -40,6 +40,7 @@ import type { Project, ProjectDetail, ProjectStatus } from './server';
 import type { GitSummary } from '@kaizen/git';
 import { BranchUpdate } from './BranchUpdate';
 import { Branches } from './Branches';
+import { EditableProjectIcon, ProjectIcon } from './ProjectIcon';
 import { projectsApi } from './api';
 
 export type { Project, ProjectDetail } from './server';
@@ -112,7 +113,7 @@ function ProjectCard({ p, git }: { p: Project; git: GitSummary | null | undefine
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2">
-          <FolderGit2 className="h-4 w-4 shrink-0 text-muted" />
+          <ProjectIcon id={p.id} />
           <span className="truncate font-medium text-fg">{p.name}</span>
           {p.pinned && <Pin className="h-3 w-3 shrink-0 text-accent" />}
         </span>
@@ -363,12 +364,15 @@ function ProjectDetailView({ id, tabId, rest }: { id: string; tabId: string; res
   return (
     <div className="mx-auto max-w-6xl p-8">
       <header className="mb-5 flex items-start justify-between gap-6">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-2xl font-semibold tracking-tight">{p.name}</h1>
-            <Badge tone={statusTone[p.status]}>{p.status}</Badge>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <EditableProjectIcon project={p} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="truncate text-2xl font-semibold tracking-tight">{p.name}</h1>
+              <Badge tone={statusTone[p.status]}>{p.status}</Badge>
+            </div>
+            <p className="mt-1 select-text truncate font-mono text-xs text-muted">{shortPath(p.path)}</p>
           </div>
-          <p className="mt-1 select-text truncate font-mono text-xs text-muted">{shortPath(p.path)}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Button
@@ -444,7 +448,10 @@ function PinnedProjectsWidget() {
             onClick={() => navigate(`/projects/${p.id}`)}
             className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left hover:bg-raised"
           >
-            <span className="truncate text-sm text-fg">{p.name}</span>
+            <span className="flex min-w-0 items-center gap-2 text-sm text-fg">
+              <ProjectIcon id={p.id} />
+              <span className="truncate">{p.name}</span>
+            </span>
             <span className="flex shrink-0 items-center gap-2 text-xs text-muted">
               {git[p.id]?.branch && <span className="font-mono">{git[p.id]!.branch}</span>}
               {(git[p.id]?.changes ?? 0) > 0 && <span className="text-accent">●{git[p.id]!.changes}</span>}
