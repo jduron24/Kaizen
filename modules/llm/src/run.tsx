@@ -109,6 +109,7 @@ export function RunView({ runId, projectId }: { runId: string; projectId?: strin
             {providerName(run.provider)}
             {run.model ? ` · ${run.model}` : ''}
           </span>
+          {run.agent && <Badge>@{run.agent}</Badge>}
           {run.write && <Badge tone="accent">can edit files</Badge>}
           {run.contextLabel && <Badge tone="blue">{run.contextLabel}</Badge>}
           <span title={run.createdAt}>{relativeTime(run.createdAt)}</span>

@@ -37,12 +37,13 @@ process.stdin.on('end', () => {
   const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : null;
   if (resume && fs.existsSync(__dirname + '/sessions-gone')) { console.error('No conversation found with session ID: ' + resume); process.exit(1); }
   const session_id = resume || (args.includes('--no-session-persistence') ? undefined : require('crypto').randomUUID());
-  if (input.includes('EDIT')) {
+  const last = input.split('new message:').pop(); // earlier answers echo earlier prompts
+  if (last.includes('EDIT')) {
     if (!args.includes('acceptEdits')) { say({ type: 'result', is_error: true, result: 'not allowed to edit' }); process.exit(1); }
     fs.appendFileSync('index.ts', '// agent\\n');
     fs.writeFileSync('new.ts', 'agent\\n');
   }
-  if (input.split('new message:').pop().includes('SLOW')) return setTimeout(() => {}, 60000);
+  if (last.includes('SLOW')) return setTimeout(() => {}, 60000);
   if (input.includes('FAIL')) { say({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Usage limit reached' }); process.exit(1); }
   say({ type: 'system', subtype: 'init', model: 'claude-test', session_id });
   say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'resume=' + resume + '\\n' } } });
@@ -276,15 +277,44 @@ describe('llm hub', () => {
       const stays = await send({ prompt: 'GAMMA', chatId }); // sticks with Codex
       expect(stays.run).toMatchObject({ provider: 'codex', inputTokens: 150, outputTokens: 20 });
       expect(stays.run.result).toContain('resumed=true');
+      // Claude's own session is still there: it gets only what it missed.
       const back = await send({ prompt: 'DELTA', chatId, provider: 'claude-code' });
-      expect(back.run.result).toMatch(/resume=null[^]*ALPHA[^]*BETA[^]*GAMMA/);
+      expect(back.run.result).toMatch(/resume=[0-9a-f-]{36}[^]*<messages_since_your_last_one>\n\nUser: BETA[^]*GAMMA[^]*DELTA/);
+    });
+
+    it('lets an agent answer one message, edit files, and hands the chat back', async () => {
+      const { chatId } = await send({ prompt: 'PLAN', newChat: {} });
+      const agent = { task: 'agent', write: true, label: 'executer', instructions: 'Build it.', chatId };
+      const built = await send({ ...agent, prompt: 'EDIT it', provider: 'codex' });
+      expect(built.run).toMatchObject({ agent: 'executer', provider: 'codex', write: true, chatId });
+      expect(built.run.result).toMatch(/Build it\.[^]*User: PLAN[^]*EDIT it/);
+      expect((await call<ChatSummary[]>('chats', { projectId }))[0]!.provider).toBe('claude-code'); // the chat's own choice is kept
+
+      const next = await send({ prompt: 'THANKS', chatId });
+      expect(next.run).toMatchObject({ agent: null, provider: 'claude-code', write: false });
+      expect(next.run.result).toMatch(/resume=[0-9a-f-]{36}[^]*Agent "executer": [^]*THANKS/);
+
+      const edited = await send({ ...agent, prompt: 'EDIT', provider: 'claude-code' });
+      expect(edited.run).toMatchObject({ status: 'done', filesChanged: 2 });
+      expect((await call<ChatDetail>('chat', { id: chatId })).hasEdits).toBe(true);
+      await call('undo', { id: edited.runId });
+      expect((await call<ChatDetail>('chat', { id: chatId })).hasEdits).toBe(false);
+      const told = await send({ prompt: 'AND NOW', chatId });
+      expect(told.run.result).toMatch(/resume=null[^]*the user undid those changes[^]*AND NOW/);
+      expect(await call('runs', { projectId, task: 'agent', standalone: true })).toEqual([]);
+    });
+
+    it("doesn't keep the project locked when a chat is busy", async () => {
+      const { chatId } = await call<Started>('ask', { projectId, prompt: 'SLOW', newChat: {} });
+      const agent = { task: 'agent', write: true, projectId, prompt: 'EDIT' };
+      await expect(call('ask', { ...agent, chatId })).rejects.toThrow('still answering');
+      expect(await waitFor((await call<Started>('ask', agent)).runId)).toMatchObject({ status: 'done' });
     });
 
     it('leaves one-off questions and agent runs out, and renames and deletes', async () => {
       const old = await waitFor((await call<Started>('ask', { projectId, prompt: 'one-off' })).runId);
       expect(old.chatId).toBeNull();
       expect(await call('chats', { projectId })).toEqual([]);
-      await expect(call('ask', { projectId, task: 'agent', prompt: 'x', newChat: {} })).rejects.toThrow("Agents don't run inside chats");
 
       const { chatId, runId } = await send({ prompt: 'ALPHA', newChat: {} });
       expect(await call('renameChat', { id: chatId, title: '  Better  name ' })).toMatchObject({ title: 'Better name' });

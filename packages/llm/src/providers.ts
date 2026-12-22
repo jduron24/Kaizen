@@ -96,6 +96,7 @@ export interface RunRequest {
   /**
    * Save the conversation in the CLI so it can be continued. `resume` is the id from an earlier run's
    * `session` event, or null to start a new one. Omit for a one-off run that leaves nothing behind.
+   * `system`, `tools` and `model` apply to this prompt only, so they can differ from one message to the next.
    * Codex counts a resumed session's usage from the start of the session, not from this prompt.
    */
   session?: { resume: string | null };
@@ -127,7 +128,8 @@ function argsFor(provider: ProviderId, req: RunRequest): string[] {
       '--safe-mode',
       '--strict-mcp-config',
       '--disable-slash-commands',
-      ...(resume ? ['--resume', resume] : req.session ? [] : ['--no-session-persistence']),
+      // Snapshot off: otherwise a resumed session keeps the system prompt it started with and ignores ours.
+      ...(req.session ? ['--system-prompt-snapshot', 'off', ...(resume ? ['--resume', resume] : [])] : ['--no-session-persistence']),
       ...(req.system ? ['--system-prompt', req.system] : []),
       ...(req.tools === 'read'
         ? // No blanket allow rule: Claude Code then permits reads only inside the working directory,
@@ -261,8 +263,9 @@ export function runPrompt(
       provider === 'codex' && (req.tools === 'read' || req.tools === 'write')
         ? `Only read${req.tools === 'write' ? ' or change' : ''} files inside ${req.cwd}. Never read files outside it (home folder, keys, other projects).`
         : '';
-    // A resumed Codex session already has the system text in its history.
-    const preamble = [req.session?.resume ? '' : req.system, scope].filter(Boolean).join('\n\n');
+    // In a resumed Codex session earlier system text is part of the history, so say which one counts.
+    const replaces = req.session?.resume && req.system ? 'Instructions for this message. They replace the ones given with earlier messages.' : '';
+    const preamble = [replaces, req.system, scope].filter(Boolean).join('\n\n');
     const prompt = provider === 'codex' && preamble ? `${preamble}\n\n---\n\n${req.prompt}` : req.prompt;
     child.stdin.end(prompt);
   });

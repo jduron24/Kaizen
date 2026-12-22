@@ -199,6 +199,7 @@ describe('runPrompt', () => {
     const claudeAgain = await run('claude-code', id);
     expect(claudeAgain[claudeAgain.indexOf('--resume') + 1]).toBe(id);
     expect(claudeAgain).toEqual(expect.arrayContaining(['Read,Grep,Glob', 'dontAsk']));
+    expect(claudeAgain[claudeAgain.indexOf('--system-prompt-snapshot') + 1]).toBe('off'); // each message can have its own role
     expect(await run('codex', null)).not.toContain('--ephemeral');
     const codexAgain = await run('codex', id);
     expect(codexAgain.slice(0, 2)).toEqual(['exec', 'resume']);

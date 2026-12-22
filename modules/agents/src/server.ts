@@ -350,18 +350,23 @@ export function createAgentsModule({ env = process.env }: { env?: NodeJS.Process
          * Run the agent once, inside Kaizen, on a project. Agents with "edit" access change files in the project
          * folder; Kaizen snapshots it first so the run can be reviewed and undone. Nothing is committed.
          * Uses the agent's engine and falls back to the other subscription when needed.
+         * With `chatId` or `newChat` the agent answers inside that Ask chat and sees the conversation.
          */
         async run({
           id,
           projectId,
           prompt,
           context,
+          chatId,
+          newChat,
         }: {
           id: string;
           projectId: string;
           prompt: string;
           context?: unknown;
-        }): Promise<{ runId: string; provider: Engine; fellBack: boolean }> {
+          chatId?: string;
+          newChat?: { title?: string };
+        }): Promise<{ runId: string; chatId: string | null; provider: Engine; fellBack: boolean }> {
           const a = get(id);
           if (a.projectIds.length && !a.projectIds.includes(projectId)) throw new Error(`${a.name} isn't set up for this project`);
           return (await ctx.invoke('llm', 'ask', {
@@ -369,13 +374,15 @@ export function createAgentsModule({ env = process.env }: { env?: NodeJS.Process
             projectId,
             prompt,
             context,
+            chatId,
+            newChat,
             provider: a.engine,
             models: a.models,
             fallback: true,
             instructions: a.instructions,
             write: a.access === 'edit',
             label: a.name,
-          })) as { runId: string; provider: Engine; fellBack: boolean };
+          })) as { runId: string; chatId: string | null; provider: Engine; fellBack: boolean };
         },
       };
     },

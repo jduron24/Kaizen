@@ -39,7 +39,7 @@ packages/git          Read-only git (allow-listed commands; `update.ts` is the o
 modules/today         Today dashboard
 modules/projects      Projects: register repos, git summary, update a branch from main, project pages with tabs
 modules/changes       Read-only working tree, history, branches, diffs, PRs, and a daily review of your commits
-modules/llm           LLM Hub: subscriptions + plan limits, model profiles, usage, and "Ask": chats about a project that remember what was said, with a commit, PR or diff attached
+modules/llm           LLM Hub: subscriptions + plan limits, model profiles, usage, and "Ask": chats about a project that remember what was said, with a commit, PR or diff attached, answered by Claude, Codex or one of your agents (`@name`)
 modules/agents        Agents: define once, sync to Claude Code (subagent) and Codex (skill), run them on a project (they can edit files, with review and undo)
 modules/notes         Notes, ADRs and Mermaid diagrams as markdown files, with full-text search
 ```

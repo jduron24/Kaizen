@@ -5,6 +5,7 @@ import { Badge, Button, EmptyState, Input, Select, Spinner, Textarea, relativeTi
 import type { ProjectTabProps } from '@kaizen/projects/client';
 import type { ProviderId } from '@kaizen/llm/types';
 import type { AskContext, ChatSummary, Task } from './server';
+import { mentionAt, parseMention, suggestAgent, type ChatAgent } from './mention';
 import { RunList, RunView, llmApi as api, providerName } from './run';
 
 // ── The question box ─────────────────────────────────────────────────────────
@@ -41,6 +42,19 @@ function suggestionsFor(context: AskContext | null): Suggestion[] {
   ];
 }
 
+type Started = { runId: string; chatId: string | null };
+
+/** Agents that can work on this project. None if the Agents module isn't there. */
+function useAgents(projectId?: string): ChatAgent[] {
+  const { modules } = useShell();
+  const available = Boolean(projectId) && modules.some((m) => m.id === 'agents');
+  const q = useQuery(async () => (available ? ((await window.kaizen.invoke('agents', 'list')) as ChatAgent[]) : []), [available]);
+  useKaizenEvents((e) => {
+    if (e.type.startsWith('agent.')) q.reload();
+  });
+  return (q.data ?? []).filter((a) => a.projectIds.length === 0 || a.projectIds.includes(projectId!));
+}
+
 /** The question box. Sends to `chat`, starts a new chat, or (with neither) asks a one-off question. */
 export function AskComposer({
   projectId,
@@ -54,12 +68,15 @@ export function AskComposer({
   context: AskContext | null;
   chat?: ChatSummary;
   newChat?: { title: string };
-  onStarted(run: { runId: string; chatId: string | null }): void;
+  onStarted(run: Started): void;
   autoFocus?: boolean;
 }) {
   const { toast } = useShell();
   const [prompt, setPrompt] = useState('');
-  const [provider, setProvider] = useState<ProviderId | ''>('');
+  /** A provider, `agent:<id>`, or '' for the default. */
+  const [picked, setPicked] = useState('');
+  const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
+  const [highlight, setHighlight] = useState(0);
   const [busy, setBusy] = useState(false);
   const providers = useQuery(() => api.providers(), []);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -70,12 +87,49 @@ export function AskComposer({
   const waiting = chat?.running ?? false;
   const connected = (providers.data ?? []).filter((p) => p.installed && p.auth.loggedIn);
 
-  async function send(text: string, task: Task) {
+  const agents = useAgents(projectId);
+  const typed = parseMention(prompt, agents);
+  const pickedAgent = agents.find((a) => picked === `agent:${a.id}`) ?? null;
+  const agent = typed.agent ?? pickedAgent;
+  const suggested = agent ? null : suggestAgent(prompt, agents);
+  const matches = mention ? agents.filter((a) => a.name.includes(mention.query)) : [];
+
+  /** Finish the `@partial` being typed. */
+  function complete(a: ChatAgent) {
+    const el = ref.current;
+    if (!mention || !el) return;
+    const before = `${prompt.slice(0, mention.start)}@${a.name} `;
+    setPrompt(before + prompt.slice(mention.start + 1 + mention.query.length).replace(/^ /, ''));
+    setMention(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(before.length, before.length);
+    });
+  }
+
+  function pick(value: string) {
+    if (typed.agent) setPrompt(typed.text.replace(`@${typed.agent.name}`, typed.agent.name)); // the menu wins over a typed @name
+    setPicked(value);
+  }
+
+  async function send(raw: string, task: Task) {
+    const { agent: named, text } = parseMention(raw, agents);
+    const by = named ?? pickedAgent;
     if (!text.trim() || busy || waiting) return;
     setBusy(true);
     try {
-      const started = await api.ask({ projectId, prompt: text, context: context ?? undefined, task, provider: provider || undefined, chatId: chat?.id, newChat });
+      const message = { projectId, prompt: text, context: context ?? undefined, chatId: chat?.id, newChat };
+      let started: Started;
+      if (by) {
+        const r = (await window.kaizen.invoke('agents', 'run', { ...message, id: by.id })) as Started & { provider: ProviderId; fellBack: boolean };
+        if (r.fellBack) toast(`${providerName(by.engine)} wasn't available, so ${providerName(r.provider)} is running ${by.name}.`);
+        started = r;
+      } else {
+        started = await api.ask({ ...message, task, provider: (pickedAgent ? '' : (picked as ProviderId | '')) || undefined });
+      }
       setPrompt('');
+      setMention(null);
+      if (pickedAgent) setPicked(''); // an agent answers one message; the chat then goes back to normal
       onStarted(started);
     } catch (err) {
       toast(errorMessage(err), 'error');
@@ -85,6 +139,15 @@ export function AskComposer({
   }
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (matches.length && !e.metaKey && !e.ctrlKey) {
+      const move = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+      if (move) setHighlight((h) => (h + move + matches.length) % matches.length);
+      else if (e.key === 'Enter' || e.key === 'Tab') complete(matches[highlight] ?? matches[0]!);
+      else if (e.key === 'Escape') setMention(null);
+      else return;
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       void send(prompt, 'ask');
@@ -115,30 +178,69 @@ export function AskComposer({
           ))}
         </div>
       )}
-      <div className="rounded-lg border border-border bg-panel p-2 focus-within:border-accent/50">
+      <div className="relative rounded-lg border border-border bg-panel p-2 focus-within:border-accent/50">
+        {matches.length > 0 && (
+          <ul role="listbox" aria-label="Agents" className="absolute bottom-full left-0 z-10 mb-1 max-h-56 w-96 max-w-full overflow-y-auto rounded-lg border border-border bg-raised py-1 shadow-lg">
+            {matches.map((a, i) => (
+              <li key={a.id} role="option" aria-selected={i === highlight}>
+                <button
+                  className={`flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-xs ${i === highlight ? 'bg-border/60' : ''}`}
+                  onMouseEnter={() => setHighlight(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault(); // keep the caret in the question box
+                    complete(a);
+                  }}
+                >
+                  <span className="shrink-0 font-medium text-fg">@{a.name}</span>
+                  {a.access === 'edit' && <span className="shrink-0 text-accent">can edit</span>}
+                  <span className="truncate text-muted">{a.description}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <Textarea
           ref={ref}
           rows={3}
           value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
+          onChange={(e) => {
+            setPrompt(e.target.value);
+            setMention(mentionAt(e.target.value, e.target.selectionStart));
+            setHighlight(0);
+          }}
+          onBlur={() => setMention(null)}
           onKeyDown={onKey}
-          placeholder={chat && !context ? 'Reply…' : context ? 'Ask about this…' : projectId ? 'Ask about this project…' : 'Ask anything…'}
+          placeholder={`${chat && !context ? 'Reply…' : context ? 'Ask about this…' : projectId ? 'Ask about this project…' : 'Ask anything…'}${agents.length ? ' Type @ for an agent' : ''}`}
           className="resize-none border-0 bg-transparent focus:border-0"
         />
+        {suggested && (
+          <button className="mb-2 ml-1 text-xs text-accent hover:underline" onClick={() => setPicked(`agent:${suggested.id}`)}>
+            Use @{suggested.name} for this
+          </button>
+        )}
         <div className="flex items-center gap-2 px-1">
-          <Select value={provider} onChange={(e) => setProvider(e.target.value as ProviderId | '')} className="h-7 w-44 text-xs" title="Which subscription answers">
+          <Select value={agent ? `agent:${agent.id}` : picked} onChange={(e) => pick(e.target.value)} className="h-7 w-44 text-xs" title="Who answers">
             <option value="">{chat ? `Keep ${providerName(chat.provider)}` : 'Profile default'}</option>
             {connected.map((p) => (
               <option key={p.id} value={p.id}>
                 {providerName(p.id)}
               </option>
             ))}
+            {agents.length > 0 && (
+              <optgroup label="Agents">
+                {agents.map((a) => (
+                  <option key={a.id} value={`agent:${a.id}`}>
+                    @{a.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </Select>
-          <span className="text-[11px] text-muted" title="Claude Code is limited to the project folder. Codex's sandbox blocks writes and network, but not reads elsewhere, so it is told to stay in the project.">
-            {projectId ? 'Can read the project; never edits it.' : ''}
+          <span className={`text-[11px] ${agent?.access === 'edit' ? 'text-accent' : 'text-muted'}`} title="Claude Code is limited to the project folder. Codex's sandbox blocks writes and network, but not reads elsewhere, so it is told to stay in the project.">
+            {!projectId ? '' : agent?.access === 'edit' ? 'Edits your files. You can review and undo it.' : 'Can read the project; never edits it.'}
           </span>
           <span className="ml-auto text-[11px] text-muted">⌘↵</span>
-          <Button size="sm" variant="primary" icon={busy ? undefined : Send} disabled={busy || waiting || !prompt.trim()} onClick={() => void send(prompt, 'ask')}>
+          <Button size="sm" variant="primary" icon={busy ? undefined : Send} disabled={busy || waiting || !typed.text.trim()} onClick={() => void send(prompt, 'ask')}>
             {busy ? 'Starting…' : waiting ? 'Answering…' : chat ? 'Send' : 'Ask'}
           </Button>
         </div>
@@ -257,7 +359,7 @@ function ChatView({
   }
 
   async function remove() {
-    if (!window.confirm(`Delete "${c.title}"?\n\nIts messages are removed from Kaizen and can't be recovered.`)) return;
+    if (!window.confirm(`Delete "${c.title}"?\n\nIts messages are removed from Kaizen and can't be recovered.${c.hasEdits ? " Changes agents made stay in your files, but you won't be able to undo them from here." : ''}`)) return;
     try {
       await api.deleteChat({ id });
       navigate(base);
@@ -375,7 +477,7 @@ function ChatList({ chats, activeId, onOpen }: { chats: ChatSummary[]; activeId?
 }
 
 /**
- * Project tab. Routes: / (new chat) · /chat/<id> · /run/<id> (agent runs and older one-off questions).
+ * Project tab. Routes: / (new chat) · /chat/<id> · /run/<id> (standalone agent runs and older one-off questions).
  * The first two take an attachment: …/commit/<hash> · …/pr/<n> · …/working
  */
 export function AskTab({ project, subpath }: ProjectTabProps) {
@@ -387,7 +489,7 @@ export function AskTab({ project, subpath }: ProjectTabProps) {
   const attached = runId ? [] : chatId ? parts.slice(2) : parts;
   const context = parseContext(attached);
   const chats = useQuery(() => api.chats({ projectId: project.id }), [project.id, chatId]);
-  const agentRuns = useQuery(() => api.runs({ projectId: project.id, task: 'agent', limit: 20 }), [project.id]);
+  const agentRuns = useQuery(() => api.runs({ projectId: project.id, task: 'agent', standalone: true, limit: 20 }), [project.id]);
   useKaizenEvents((e) => {
     if ((e.type === 'llm.run.started' || e.type === 'llm.run.finished') && (e.payload as { projectId?: string }).projectId === project.id) {
       chats.reload();

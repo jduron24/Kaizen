@@ -220,6 +220,16 @@ describe('agents', () => {
     expect(await run(reader.id)).toMatchObject({ write: false, filesChanged: null });
   });
 
+  it('answers inside an Ask chat', async () => {
+    await boot();
+    const a = await call<AgentWithSync>('create', base);
+    const first = await call<{ runId: string; chatId: string }>('run', { id: a.id, projectId, prompt: 'one', newChat: { title: 'Topic' } });
+    await waitFor(first.runId);
+    const second = await call<{ runId: string; chatId: string }>('run', { id: a.id, projectId, prompt: 'two', chatId: first.chatId });
+    expect(second.chatId).toBe(first.chatId);
+    expect(await waitFor(second.runId)).toMatchObject({ chatId: first.chatId, agent: 'reviewer' });
+  });
+
   it('respects project scope', async () => {
     await boot();
     const a = await call<AgentWithSync>('create', { ...base, projectIds: ['other-project'] });
