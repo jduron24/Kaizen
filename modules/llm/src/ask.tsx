@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { Bot, MessageSquarePlus, Pencil, Send, Sparkles, Trash2 } from 'lucide-react';
 import { errorMessage, useCrumbs, useKaizenEvents, useShell } from '@kaizen/module-sdk/client';
 import { Badge, Button, EmptyState, Input, Select, Spinner, Textarea, relativeTime, useQuery } from '@kaizen/ui';
@@ -359,7 +359,7 @@ function ChatView({
   }
 
   async function remove() {
-    if (!window.confirm(`Delete "${c.title}"?\n\nIts messages are removed from Kaizen and can't be recovered.${c.hasEdits ? " Changes agents made stay in your files, but you won't be able to undo them from here." : ''}`)) return;
+    if (!window.confirm(`Delete "${c.title}"?\n\nIts messages and notes are removed from Kaizen and can't be recovered.${c.hasEdits ? " Changes agents made stay in your files, but you won't be able to undo them from here." : ''}`)) return;
     try {
       await api.deleteChat({ id });
       navigate(base);
@@ -418,6 +418,70 @@ function ChatView({
         />
       </div>
     </div>
+  );
+}
+
+/** Your own notes on a chat, saved as you type. */
+function ChatNotes({ id }: { id: string }) {
+  const notes = useQuery(() => api.chatNotes({ id }), [id]);
+  if (notes.error) return <p className="text-sm text-red-400">{notes.error}</p>;
+  if (notes.data === undefined || notes.data === null) return <Spinner />;
+  return <ChatNotesEditor id={id} initial={notes.data} />;
+}
+
+function ChatNotesEditor({ id, initial }: { id: string; initial: string }) {
+  const { toast } = useShell();
+  const [text, setText] = useState(initial);
+  const [state, setState] = useState<'idle' | 'dirty' | 'saved' | 'error'>('idle');
+  const latest = useRef(initial);
+  /** The last text sent to be saved; null if that failed. */
+  const sent = useRef<string | null>(initial);
+
+  const save = useCallback(async () => {
+    const notes = latest.current;
+    if (notes === sent.current) return;
+    sent.current = notes;
+    try {
+      await api.saveChatNotes({ id, notes });
+      if (latest.current === notes) setState('saved');
+    } catch (err) {
+      sent.current = null;
+      setState('error');
+      toast(`Couldn't save your notes: ${errorMessage(err)}`, 'error');
+    }
+  }, [id, toast]);
+
+  // Save shortly after typing stops, and when leaving the chat.
+  useEffect(() => {
+    const t = setTimeout(() => void save(), 500);
+    return () => clearTimeout(t);
+  }, [text, save]);
+  useEffect(() => () => void save(), [save]);
+
+  return (
+    <section>
+      <div className="mb-2 flex h-7 items-center justify-between">
+        <label htmlFor="chat-notes" className="text-xs font-medium uppercase tracking-wide text-muted">
+          Notes
+        </label>
+        <span className={`text-[11px] ${state === 'error' ? 'text-red-400' : 'text-muted'}`}>
+          {state === 'dirty' ? 'Saving…' : state === 'saved' ? 'Saved' : state === 'error' ? 'Not saved' : ''}
+        </span>
+      </div>
+      <Textarea
+        id="chat-notes"
+        rows={12}
+        value={text}
+        onChange={(e) => {
+          latest.current = e.target.value;
+          setText(e.target.value);
+          setState('dirty');
+        }}
+        onBlur={() => void save()}
+        placeholder="Your notes on this chat. Only you see them."
+        className="resize-y leading-relaxed"
+      />
+    </section>
   );
 }
 
@@ -510,6 +574,7 @@ export function AskTab({ project, subpath }: ProjectTabProps) {
         )}
       </div>
       <aside className="min-w-0 space-y-6 self-start lg:sticky lg:top-6 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
+        {chatId && <ChatNotes key={chatId} id={chatId} />}
         <section>
           <div className="mb-2 flex h-7 items-center justify-between">
             <p className="text-xs font-medium uppercase tracking-wide text-muted">Chats</p>

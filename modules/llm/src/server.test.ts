@@ -313,6 +313,25 @@ describe('llm hub', () => {
       expect(await waitFor((await call<Started>('ask', agent)).runId)).toMatchObject({ status: 'done' });
     });
 
+    it('keeps separate notes for each chat, and never sends them', async () => {
+      const a = await send({ prompt: 'ALPHA', newChat: {} });
+      const b = await send({ prompt: 'BETA', newChat: {} });
+      expect(await call('chatNotes', { id: a.chatId })).toBe('');
+      const order = (await call<ChatSummary[]>('chats', { projectId })).map((c) => c.id);
+
+      await call('saveChatNotes', { id: a.chatId, notes: 'SECRET\n- try this' });
+      expect(await call('chatNotes', { id: a.chatId })).toBe('SECRET\n- try this');
+      expect(await call('chatNotes', { id: b.chatId })).toBe('');
+      expect((await call<ChatSummary[]>('chats', { projectId })).map((c) => c.id)).toEqual(order);
+
+      const next = await send({ prompt: 'GAMMA', chatId: a.chatId, provider: 'codex' }); // resends the whole transcript
+      expect(next.run.result).toContain('GAMMA');
+      expect(next.run.result).not.toContain('SECRET');
+
+      await call('deleteChat', { id: a.chatId });
+      await expect(call('chatNotes', { id: a.chatId })).rejects.toThrow('Chat not found');
+    });
+
     it('leaves one-off questions and agent runs out, and renames and deletes', async () => {
       const old = await waitFor((await call<Started>('ask', { projectId, prompt: 'one-off' })).runId);
       expect(old.chatId).toBeNull();

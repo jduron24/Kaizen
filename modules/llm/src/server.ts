@@ -281,6 +281,10 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
         ALTER TABLE llm_chats DROP COLUMN session_usage;
       `,
       },
+      {
+        id: '005-chat-notes',
+        up: `ALTER TABLE llm_chats ADD COLUMN notes TEXT NOT NULL DEFAULT '';`,
+      },
     ],
     async setup(ctx) {
       const { db } = ctx;
@@ -855,7 +859,20 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
           return chatSummary(findChat(id));
         },
 
-        /** Deletes the chat and its messages from Kaizen. The CLI's own session file is left to the CLI. */
+        /** Your own notes on a chat. They are never sent to Claude or Codex. */
+        chatNotes({ id }: { id: string }): string {
+          findChat(id);
+          return (db.prepare('SELECT notes FROM llm_chats WHERE id = ?').get(id) as { notes: string }).notes;
+        },
+
+        /** Doesn't count as using the chat, so the list keeps its order. */
+        saveChatNotes({ id, notes }: { id: string; notes: string }): void {
+          findChat(id);
+          if (typeof notes !== 'string') throw new Error('Notes must be text');
+          db.prepare('UPDATE llm_chats SET notes = ? WHERE id = ?').run(notes, id);
+        },
+
+        /** Deletes the chat, its messages and its notes from Kaizen. The CLI's own session file is left to the CLI. */
         async deleteChat({ id }: { id: string }): Promise<void> {
           findChat(id);
           if (chatRunning(id)) throw new Error('This chat is still answering. Stop it first.');
