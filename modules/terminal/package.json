@@ -1,0 +1,28 @@
+{
+  "name": "@kaizen/terminal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server": "./src/server.ts",
+    "./client": "./src/client.tsx"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@kaizen/module-sdk": "workspace:*",
+    "@kaizen/projects": "workspace:*",
+    "@kaizen/ui": "workspace:*",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
+    "lucide-react": "^1.94.0",
+    "node-pty": "^1.1.0",
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "@kaizen/core": "workspace:*",
+    "@types/react": "^19.3.4"
+  }
+}

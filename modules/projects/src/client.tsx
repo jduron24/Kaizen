@@ -386,8 +386,8 @@ function ProjectDetailView({ id, tabId, rest }: { id: string; tabId: string; res
           <Button size="sm" icon={FolderOpen} onClick={act(() => api.reveal({ id: p.id }))}>
             Finder
           </Button>
-          <Button size="sm" icon={SquareTerminal} title="Open this folder in your terminal" onClick={act(() => api.openInTerminal({ id: p.id }))}>
-            Terminal
+          <Button size="sm" icon={SquareTerminal} title="Open this folder in your own terminal app" onClick={act(() => api.openInTerminal({ id: p.id }))}>
+            Terminal app
           </Button>
           {p.git?.webUrl && (
             <Button size="sm" icon={ExternalLink} onClick={act(() => api.openRemote({ id: p.id }))}>
@@ -504,7 +504,7 @@ function ProjectSettings() {
       />
       <AppSetting
         label="Terminal app"
-        hint={'Used by the "Terminal" button, e.g. Terminal, iTerm, Warp, Ghostty.'}
+        hint={'Used by the "Terminal app" button, e.g. Terminal, iTerm, Warp, Ghostty.'}
         load={() => api.getTerminalApp()}
         save={(app) => api.setTerminalApp({ app })}
       />
@@ -547,7 +547,7 @@ export default defineClientModule({
       },
       {
         id: `projects.terminal.${p.id}`,
-        title: `Open ${p.name} in terminal`,
+        title: `Open ${p.name} in terminal app`,
         group: 'Projects',
         keywords: [p.name, 'shell', 'cli', 'directory'],
         run: ({ toast }) => api.openInTerminal({ id: p.id }).catch((err: unknown) => toast(errorMessage(err), 'error')),

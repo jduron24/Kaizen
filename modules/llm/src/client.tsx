@@ -6,6 +6,7 @@ import { projectsApi } from '@kaizen/projects/client';
 import { PROVIDERS, PROVIDER_INFO, type PlanLimits, type ProviderId, type ProviderStatus } from '@kaizen/llm/types';
 import type { Task } from './server';
 import { AskComposer, AskTab } from './ask';
+import { ProviderIcon } from './icons';
 import { LimitBars, LimitsAge, UsageMeters, useLimits } from './limits';
 import { RunList, RunView, formatTokens, llmApi as api, providerName } from './run';
 
@@ -22,6 +23,7 @@ function ProviderCard({ p, limits }: { p: ProviderStatus; limits?: PlanLimits })
     <Card
       title={
         <span className="flex items-center gap-2">
+          <ProviderIcon id={p.id} />
           {info.name}
           {ok ? <Badge tone="green">connected</Badge> : p.installed ? <Badge tone="accent">needs login</Badge> : <Badge tone="muted">not installed</Badge>}
         </span>
@@ -274,7 +276,10 @@ function SubscriptionsWidget() {
         return (
           <div key={p.id}>
             <div className="mb-1 flex items-center justify-between text-[13px]">
-              <span className="text-fg">{providerName(p.id)}</span>
+              <span className="flex items-center gap-2 text-fg">
+                <ProviderIcon id={p.id} className="h-3.5 w-3.5" />
+                {providerName(p.id)}
+              </span>
               {ok ? <Badge tone="green">{p.auth.plan ?? 'connected'}</Badge> : <Badge tone="muted">not connected</Badge>}
             </div>
             {ok && l && l.windows.length > 0 && <LimitBars windows={l.windows} />}

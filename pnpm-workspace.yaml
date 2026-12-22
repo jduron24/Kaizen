@@ -4,3 +4,4 @@ packages:
   - modules/*
 allowBuilds:
   electron: true
+  node-pty: true
