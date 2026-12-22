@@ -10,6 +10,10 @@ function toolDetail(input: Json): string {
   return String(v).slice(0, 200);
 }
 
+const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** Ids end up in argv, so only accept real UUIDs. */
+export const isSessionId = (v: unknown): v is string => typeof v === 'string' && SESSION_ID.test(v);
+
 /** Codex reports edits as [{ path, kind }]. */
 const changedPaths = (v: unknown) => (Array.isArray(v) ? v.map((c) => str(obj(c)['path'])).filter(Boolean).join(', ') : '');
 
@@ -52,6 +56,7 @@ export function createClaudeParser() {
           model = e['model'];
           out.push({ type: 'model', model });
         }
+        if (e['subtype'] === 'init' && isSessionId(e['session_id'])) out.push({ type: 'session', id: e['session_id'] });
         break;
       case 'stream_event': {
         const ev = obj(e['event']);
@@ -123,6 +128,9 @@ export function createCodexParser() {
     const out: RunEvent[] = [];
     const item = obj(e['item']);
     switch (e['type']) {
+      case 'thread.started':
+        if (isSessionId(e['thread_id'])) out.push({ type: 'session', id: e['thread_id'] });
+        break;
       case 'item.completed':
         if (item['type'] === 'agent_message' && str(item['text'])) {
           out.push({ type: 'text', text: (textSoFar ? '\n\n' : '') + str(item['text']) });

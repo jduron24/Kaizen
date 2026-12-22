@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { findBinary, run, spawnPath } from '@kaizen/git';
-import { createClaudeParser, createCodexParser, parseClaudeAuth, parseCodexAuth } from './parse';
+import { createClaudeParser, createCodexParser, isSessionId, parseClaudeAuth, parseCodexAuth } from './parse';
 import { PROVIDER_INFO, type ProviderId, type ProviderStatus, type RunEvent, type ToolAccess, type Usage } from './types';
 
 const BINARIES: Record<ProviderId, string> = { 'claude-code': 'claude', codex: 'codex' };
@@ -93,11 +93,21 @@ export interface RunRequest {
    * Neither can commit: Claude gets no shell, and Codex's sandbox protects `.git` and has no network.
    */
   tools?: ToolAccess;
+  /**
+   * Save the conversation in the CLI so it can be continued. `resume` is the id from an earlier run's
+   * `session` event, or null to start a new one. Omit for a one-off run that leaves nothing behind.
+   * Codex counts a resumed session's usage from the start of the session, not from this prompt.
+   */
+  session?: { resume: string | null };
   timeoutMs?: number;
   signal?: AbortSignal;
   /** Test hook: use this executable instead of the installed CLI. */
   binary?: string;
 }
+
+/** The CLI no longer has the session we asked to resume (cleaned up, or the project folder moved). */
+export class SessionNotFoundError extends Error {}
+const SESSION_GONE = /no conversation found with session id|no rollout found for thread id/i;
 
 // Must start with a letter or digit, so a "model" can never be read as a CLI flag.
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\-[\]]{0,79}$/;
@@ -105,6 +115,8 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\-[\]]{0,79}$/;
 function argsFor(provider: ProviderId, req: RunRequest): string[] {
   const model = req.model && req.model !== 'default' ? req.model : null;
   if (model && !MODEL.test(model)) throw new Error('Invalid model name');
+  const resume = req.session?.resume ?? null;
+  if (resume !== null && !isSessionId(resume)) throw new Error('Invalid session id');
   if (provider === 'claude-code') {
     return [
       '-p',
@@ -115,7 +127,7 @@ function argsFor(provider: ProviderId, req: RunRequest): string[] {
       '--safe-mode',
       '--strict-mcp-config',
       '--disable-slash-commands',
-      '--no-session-persistence',
+      ...(resume ? ['--resume', resume] : req.session ? [] : ['--no-session-persistence']),
       ...(req.system ? ['--system-prompt', req.system] : []),
       ...(req.tools === 'read'
         ? // No blanket allow rule: Claude Code then permits reads only inside the working directory,
@@ -129,10 +141,24 @@ function argsFor(provider: ProviderId, req: RunRequest): string[] {
       ...(model ? ['--model', model] : []),
     ];
   }
+  if (resume) {
+    // `exec resume` has no --sandbox or -C: the sandbox goes through config, the folder is the process's cwd.
+    return [
+      'exec', 'resume',
+      '--json',
+      '--skip-git-repo-check',
+      '-c', `sandbox_mode="${req.tools === 'write' ? 'workspace-write' : 'read-only'}"`,
+      '-c', 'sandbox_workspace_write.network_access=false',
+      '-c', 'sandbox_workspace_write.writable_roots=[]',
+      ...(model ? ['-m', model] : []),
+      resume,
+      '-', // prompt on stdin
+    ];
+  }
   return [
     'exec',
     '--json',
-    '--ephemeral',
+    ...(req.session ? [] : ['--ephemeral']),
     '--skip-git-repo-check',
     ...(req.tools === 'write'
       ? // Spelled out so your Codex config can't widen it.
@@ -217,6 +243,7 @@ export function runPrompt(
     child.on('error', (err) => finish(err));
     child.on('close', (code) => {
       if (stopped) return finish(stopped);
+      if (req.session?.resume && !text && SESSION_GONE.test(stderr)) return finish(new SessionNotFoundError('The saved session is gone'));
       if (failure) return finish(new Error(failure));
       if (!done && code === 0) {
         // Codex (no result line): build the final event from what streamed.
@@ -234,7 +261,8 @@ export function runPrompt(
       provider === 'codex' && (req.tools === 'read' || req.tools === 'write')
         ? `Only read${req.tools === 'write' ? ' or change' : ''} files inside ${req.cwd}. Never read files outside it (home folder, keys, other projects).`
         : '';
-    const preamble = [req.system, scope].filter(Boolean).join('\n\n');
+    // A resumed Codex session already has the system text in its history.
+    const preamble = [req.session?.resume ? '' : req.system, scope].filter(Boolean).join('\n\n');
     const prompt = provider === 'codex' && preamble ? `${preamble}\n\n---\n\n${req.prompt}` : req.prompt;
     child.stdin.end(prompt);
   });

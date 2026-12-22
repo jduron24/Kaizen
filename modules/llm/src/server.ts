@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { defineServerModule } from '@kaizen/module-sdk';
 import {
   PROVIDERS,
+  SessionNotFoundError,
   UsageUnsupportedError,
   providerStatus,
   readLimits,
@@ -12,6 +13,7 @@ import {
   type PlanLimits,
   type ProviderId,
   type ProviderStatus,
+  type Usage,
 } from '@kaizen/llm';
 import {
   countChanges,
@@ -50,8 +52,27 @@ export type AskContext =
 
 export type RunStatus = 'running' | 'done' | 'error' | 'cancelled';
 
+/** One conversation about a project. Its messages are runs; it never sees other chats. */
+export interface ChatSummary {
+  id: string;
+  projectId: string;
+  title: string;
+  /** Who answered last; new messages go to the same one unless you pick another. */
+  provider: ProviderId;
+  messages: number;
+  running: boolean;
+  updatedAt: string;
+}
+
+export interface ChatDetail extends ChatSummary {
+  /** Oldest first. */
+  runIds: string[];
+}
+
 export interface RunSummary {
   id: string;
+  /** The chat this is a message of; null for agent runs and one-off questions. */
+  chatId: string | null;
   task: Task;
   provider: ProviderId;
   model: string | null;
@@ -85,8 +106,21 @@ export interface RunDetail extends RunSummary {
   costUsd: number | null;
 }
 
+interface ChatRow {
+  id: string;
+  project_id: string;
+  title: string;
+  provider: ProviderId;
+  /** The CLI session holding this chat; null when the next message must resend the transcript. */
+  session_id: string | null;
+  /** Codex only: the session's running token totals, to work out what one message used. */
+  session_usage: string | null;
+  updated_at: string;
+}
+
 interface Row {
   id: string;
+  chat_id: string | null;
   task: Task;
   provider: ProviderId;
   model: string | null;
@@ -113,6 +147,7 @@ interface Row {
 
 const toSummary = (r: Row): RunSummary => ({
   id: r.id,
+  chatId: r.chat_id,
   task: r.task,
   provider: r.provider,
   model: r.model,
@@ -147,6 +182,10 @@ const SYSTEM_WRITE = [
 const MAX_CONCURRENT = 3;
 const WRITE_TIMEOUT_MS = 30 * 60_000;
 const KEEP_SNAPSHOTS_DAYS = 14;
+/** How much of a chat is resent when its CLI session can't be resumed. */
+const TRANSCRIPT_CHARS = 80_000;
+const TRANSCRIPT_ANSWER_CHARS = 20_000;
+const NO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 };
 
 /** `binaries` is a test hook: run fake CLIs instead of the installed ones. */
 export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<ProviderId, string>> } = {}) {
@@ -193,6 +232,24 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
         ALTER TABLE llm_runs ADD COLUMN undone_at TEXT;
       `,
       },
+      {
+        // Questions asked before chats existed keep chat_id NULL: they stay one-off runs.
+        id: '003-chats',
+        up: `
+        CREATE TABLE llm_chats (
+          id            TEXT PRIMARY KEY,
+          project_id    TEXT NOT NULL,
+          title         TEXT NOT NULL,
+          provider      TEXT NOT NULL,
+          session_id    TEXT,
+          session_usage TEXT,
+          updated_at    TEXT NOT NULL
+        );
+        CREATE INDEX llm_chats_project ON llm_chats (project_id, updated_at);
+        ALTER TABLE llm_runs ADD COLUMN chat_id TEXT;
+        CREATE INDEX llm_runs_chat ON llm_runs (chat_id);
+      `,
+      },
     ],
     async setup(ctx) {
       const { db } = ctx;
@@ -231,6 +288,57 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
         const r = db.prepare('SELECT * FROM llm_runs WHERE id = ?').get(id) as Row | undefined;
         if (!r) throw new Error('Run not found');
         return r;
+      }
+
+      function findChat(id: string): ChatRow {
+        const c = db.prepare('SELECT * FROM llm_chats WHERE id = ?').get(id) as ChatRow | undefined;
+        if (!c) throw new Error('Chat not found');
+        return c;
+      }
+
+      const chatRunning = (id: string) => Boolean(db.prepare(`SELECT 1 FROM llm_runs WHERE chat_id = ? AND status = 'running'`).get(id));
+
+      function chatSummary(c: ChatRow): ChatSummary {
+        const { n } = db.prepare('SELECT COUNT(*) AS n FROM llm_runs WHERE chat_id = ?').get(c.id) as { n: number };
+        return { id: c.id, projectId: c.project_id, title: c.title, provider: c.provider, messages: n, running: chatRunning(c.id), updatedAt: c.updated_at };
+      }
+
+      function cleanChatTitle(title: unknown): string {
+        const t = String(title ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
+        if (!t) throw new Error('Give the chat a name');
+        return t;
+      }
+
+      /** The chat so far as text, newest messages kept if it's too long. Empty for a chat with no messages. */
+      function transcript(chatId: string): string {
+        const rows = db.prepare('SELECT prompt, context_label, result, status FROM llm_runs WHERE chat_id = ? ORDER BY rowid DESC').all(chatId) as unknown as Pick<
+          Row,
+          'prompt' | 'context_label' | 'result' | 'status'
+        >[];
+        const parts: string[] = [];
+        let size = 0;
+        for (const r of rows) {
+          const answer = r.result.length > TRANSCRIPT_ANSWER_CHARS ? `${r.result.slice(0, TRANSCRIPT_ANSWER_CHARS)}\n[answer shortened]` : r.result;
+          const part = [
+            `User: ${r.prompt}`,
+            r.context_label ? `[Attached then, not repeated here: ${r.context_label}]` : '',
+            `Assistant: ${answer || '[no answer]'}${answer && r.status !== 'done' ? '\n[answer was cut off]' : ''}`,
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+          if (parts.length && size + part.length > TRANSCRIPT_CHARS) break;
+          parts.unshift(part);
+          size += part.length;
+        }
+        if (!parts.length) return '';
+        const omitted = rows.length - parts.length;
+        return [
+          '<conversation_so_far>',
+          ...(omitted ? [`[${omitted} earlier messages left out]`] : []),
+          ...parts,
+          '</conversation_so_far>',
+          "Continue this conversation. The user's new message:",
+        ].join('\n\n');
       }
 
       /** Record what a run changed. Never throws: the answer still gets saved if this fails. */
@@ -436,6 +544,7 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
         /**
          * Ask a question (optionally about a project, commit, PR or working tree). Returns at once;
          * the answer streams as `llm.run.delta` events and ends with `llm.run.finished`.
+         * With `chatId` or `newChat` it is a message in a chat and sees that chat's earlier messages; otherwise it's a one-off.
          */
         async ask({
           task = 'ask',
@@ -449,8 +558,14 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
           instructions,
           label,
           write = false,
+          chatId,
+          newChat,
         }: {
           task?: Task;
+          /** Continue this chat. */
+          chatId?: string;
+          /** Start a chat with this message. Named after the question unless you give a title. */
+          newChat?: { title?: string };
           projectId?: string;
           prompt: string;
           context?: AskContext;
@@ -466,16 +581,23 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
           label?: string;
           /** Let an agent edit files in the project folder. The project is snapshotted first. */
           write?: boolean;
-        }): Promise<{ runId: string; provider: ProviderId; fellBack: boolean }> {
+        }): Promise<{ runId: string; chatId: string | null; provider: ProviderId; fellBack: boolean }> {
           if (instructions !== undefined && (typeof instructions !== 'string' || instructions.length > 40_000)) throw new Error('Instructions are too long');
           if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Ask something first');
           if (prompt.length > 20_000) throw new Error('Question is too long');
           if (running.size >= MAX_CONCURRENT) throw new Error(`Only ${MAX_CONCURRENT} runs at a time. Wait for one to finish.`);
           if (context && !projectId) throw new Error('Context needs a project');
           if (write && (task !== 'agent' || !projectId)) throw new Error('Only agents can edit files, and only in a project');
+          const inChat = Boolean(chatId || newChat);
+          if (inChat && task === 'agent') throw new Error("Agents don't run inside chats");
+          if (inChat && !projectId) throw new Error('Chats need a project');
+          const existing = chatId ? findChat(chatId) : null;
+          if (existing && existing.project_id !== projectId) throw new Error('That chat belongs to another project');
 
-          const { provider, fellBack } = await resolveProvider(task, providerOverride, fallback);
-          const model = models?.[provider] || modelOverride || profile(task).model;
+          const { provider, fellBack } = await resolveProvider(task, providerOverride ?? existing?.provider, fallback);
+          // The profile's model belongs to the profile's provider; a chat may be with the other one.
+          const prof = profile(task);
+          const model = models?.[provider] || modelOverride || (prof.provider && prof.provider !== provider ? 'default' : prof.model);
           const proj = projectId ? await project(projectId) : null;
           const ctxBlock = proj && context ? await resolveContext(proj.id, context) : null;
 
@@ -499,7 +621,7 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
             0,
             140,
           );
-          const fullPrompt = [
+          const question = [
             proj ? `Project: ${proj.name} (you are in its root folder).` : '',
             ctxBlock ? `<context label="${ctxBlock.label.replace(/"/g, "'")}">\n${ctxBlock.text}\n</context>` : '',
             prompt.trim(),
@@ -507,9 +629,37 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
             .filter(Boolean)
             .join('\n\n');
 
+          // No awaits from here until the run is saved, so two messages can't both start in one chat.
+          const now = new Date().toISOString();
+          let chat: string | null = null;
+          let history = '';
+          let resume: string | null = null;
+          let usageBefore = NO_USAGE;
+          if (existing) {
+            const c = findChat(existing.id); // it may have changed while we waited
+            if (chatRunning(c.id)) throw new Error('This chat is still answering. Wait for it to finish, or stop it.');
+            chat = c.id;
+            history = transcript(c.id);
+            if (c.session_id && c.provider === provider) {
+              resume = c.session_id;
+              if (c.session_usage) usageBefore = JSON.parse(c.session_usage) as Usage;
+            }
+            // The session is only trusted again once this message succeeds: a stopped or failed one may be half-saved.
+            db.prepare('UPDATE llm_chats SET provider = ?, session_id = NULL, session_usage = NULL, updated_at = ? WHERE id = ?').run(provider, now, c.id);
+          } else if (newChat) {
+            chat = randomUUID();
+            db.prepare('INSERT INTO llm_chats (id, project_id, title, provider, updated_at) VALUES (?, ?, ?, ?, ?)').run(
+              chat,
+              projectId!,
+              cleanChatTitle(newChat.title?.trim() || title),
+              provider,
+              now,
+            );
+          }
+
           db.prepare(
-            `INSERT INTO llm_runs (id, task, provider, model, project_id, title, prompt, context_label, status, created_at, write_root, before_tree)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)`,
+            `INSERT INTO llm_runs (id, task, provider, model, project_id, title, prompt, context_label, status, created_at, write_root, before_tree, chat_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
           ).run(
             id,
             task,
@@ -519,15 +669,17 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
             title,
             prompt.trim(),
             ctxBlock?.label ?? null,
-            new Date().toISOString(),
+            now,
             snap?.snapshot.root ?? null,
             snap?.tree ?? null,
+            chat,
           );
           ctx.events.emit('llm.run.started', {
             runId: id,
             title,
             provider,
             projectId: proj?.id ?? null,
+            chatId: chat,
           });
 
           const ac = new AbortController();
@@ -537,40 +689,55 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
 
           let filesChanged: number | null = null;
           const system = write ? SYSTEM_WRITE : SYSTEM;
-          const work = runPrompt(
-            provider,
-            {
-              prompt: fullPrompt,
-              system: instructions?.trim() ? `${system}\n\n# Your role\n\n${instructions.trim()}` : system,
-              model,
-              cwd: proj?.path ?? scratch,
-              tools: write ? 'write' : proj ? 'read' : 'none',
-              timeoutMs: write ? WRITE_TIMEOUT_MS : undefined,
-              signal: ac.signal,
-              binary: binaries[provider],
-            },
-            (e) => {
-              if (e.type === 'text') {
-                // `offset` lets a viewer that joined late (or got a delta twice) stitch the text exactly.
-                ctx.events.broadcast('llm.run.delta', { runId: id, offset: buf.text.length, text: e.text });
-                buf.text += e.text;
-              } else if (e.type === 'tool') {
-                buf.tools.push({ name: e.name, detail: e.detail });
-                ctx.events.broadcast('llm.run.tool', {
-                  runId: id,
-                  name: e.name,
-                  detail: e.detail,
-                });
-              } else if (e.type === 'limits') {
-                saveLimits(provider, e.windows);
-              }
-            },
-          )
+          let session: string | null = null;
+          const start = (resumeId: string | null) =>
+            runPrompt(
+              provider,
+              {
+                prompt: !resumeId && history ? `${history}\n\n${question}` : question,
+                session: chat ? { resume: resumeId } : undefined,
+                system: instructions?.trim() ? `${system}\n\n# Your role\n\n${instructions.trim()}` : system,
+                model,
+                cwd: proj?.path ?? scratch,
+                tools: write ? 'write' : proj ? 'read' : 'none',
+                timeoutMs: write ? WRITE_TIMEOUT_MS : undefined,
+                signal: ac.signal,
+                binary: binaries[provider],
+              },
+              (e) => {
+                if (e.type === 'text') {
+                  // `offset` lets a viewer that joined late (or got a delta twice) stitch the text exactly.
+                  ctx.events.broadcast('llm.run.delta', { runId: id, offset: buf.text.length, text: e.text });
+                  buf.text += e.text;
+                } else if (e.type === 'tool') {
+                  buf.tools.push({ name: e.name, detail: e.detail });
+                  ctx.events.broadcast('llm.run.tool', {
+                    runId: id,
+                    name: e.name,
+                    detail: e.detail,
+                  });
+                } else if (e.type === 'limits') {
+                  saveLimits(provider, e.windows);
+                } else if (e.type === 'session') {
+                  session = e.id;
+                }
+              },
+            );
+          const work = start(resume)
+            .catch((err: Error) => {
+              if (!(err instanceof SessionNotFoundError) || ac.signal.aborted) throw err;
+              usageBefore = NO_USAGE;
+              return start(null); // the CLI cleaned its session up: carry on from Kaizen's own copy
+            })
             .finally(async () => {
               if (snap) filesChanged = await recordChanges(id, snap.snapshot, snap.tree);
               unlock();
             })
             .then((done) => {
+              // Codex reports totals for the whole session, Claude Code for this message only.
+              const total = done.usage;
+              const used = (k: keyof Usage) => (provider === 'codex' ? Math.max(0, total[k] - usageBefore[k]) : total[k]);
+              if (chat) db.prepare('UPDATE llm_chats SET session_id = ?, session_usage = ? WHERE id = ?').run(session, provider === 'codex' ? JSON.stringify(total) : null, chat);
               db.prepare(
                 `UPDATE llm_runs SET status = 'done', result = ?, tools = ?, model = COALESCE(?, model), input_tokens = ?, output_tokens = ?,
                cached_tokens = ?, cost_usd = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
@@ -578,9 +745,9 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
                 buf.text || done.result,
                 JSON.stringify(buf.tools),
                 done.model,
-                done.usage.inputTokens,
-                done.usage.outputTokens,
-                done.usage.cachedTokens,
+                used('inputTokens'),
+                used('outputTokens'),
+                used('cachedTokens'),
                 done.costUsd,
                 done.durationMs,
                 new Date().toISOString(),
@@ -592,6 +759,7 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
                 title,
                 filesChanged,
                 projectId: proj?.id ?? null,
+                chatId: chat,
               });
             })
             .catch((err: Error) => {
@@ -611,6 +779,7 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
                 filesChanged,
                 error: err.message,
                 projectId: proj?.id ?? null,
+                chatId: chat,
               });
             })
             .finally(() => {
@@ -622,7 +791,7 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
             });
           pending.add(work);
 
-          return { runId: id, provider, fellBack };
+          return { runId: id, chatId: chat, provider, fellBack };
         },
 
         cancel({ runId }: { runId: string }): boolean {
@@ -631,11 +800,36 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
           return Boolean(ac);
         },
 
-        runs({ projectId, limit = 30 }: { projectId?: string; limit?: number } = {}): RunSummary[] {
+        /** A project's chats, most recently used first. */
+        chats({ projectId }: { projectId: string }): ChatSummary[] {
+          return (db.prepare('SELECT * FROM llm_chats WHERE project_id = ? ORDER BY updated_at DESC').all(projectId) as unknown as ChatRow[]).map(chatSummary);
+        },
+
+        chat({ id }: { id: string }): ChatDetail {
+          const c = findChat(id);
+          const runs = db.prepare('SELECT id FROM llm_runs WHERE chat_id = ? ORDER BY rowid').all(id) as { id: string }[];
+          return { ...chatSummary(c), runIds: runs.map((r) => r.id) };
+        },
+
+        renameChat({ id, title }: { id: string; title: string }): ChatSummary {
+          findChat(id);
+          db.prepare('UPDATE llm_chats SET title = ? WHERE id = ?').run(cleanChatTitle(title), id);
+          return chatSummary(findChat(id));
+        },
+
+        /** Deletes the chat and its messages from Kaizen. The CLI's own session file is left to the CLI. */
+        deleteChat({ id }: { id: string }): void {
+          findChat(id);
+          if (chatRunning(id)) throw new Error('This chat is still answering. Stop it first.');
+          db.prepare('DELETE FROM llm_runs WHERE chat_id = ?').run(id);
+          db.prepare('DELETE FROM llm_chats WHERE id = ?').run(id);
+        },
+
+        runs({ projectId, task, limit = 30 }: { projectId?: string; task?: Task; limit?: number } = {}): RunSummary[] {
           const n = Math.max(1, Math.min(200, Math.floor(limit)));
-          const rows = (projectId
-            ? db.prepare('SELECT * FROM llm_runs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?').all(projectId, n)
-            : db.prepare('SELECT * FROM llm_runs ORDER BY created_at DESC LIMIT ?').all(n)) as unknown as Row[];
+          const rows = db
+            .prepare('SELECT * FROM llm_runs WHERE (?1 IS NULL OR project_id = ?1) AND (?2 IS NULL OR task = ?2) ORDER BY created_at DESC LIMIT ?3')
+            .all(projectId ?? null, task ?? null, n) as unknown as Row[];
           return rows.map(toSummary);
         },
 

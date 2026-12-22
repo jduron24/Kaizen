@@ -65,6 +65,8 @@ export type RunEvent =
   | { type: 'limits'; windows: LimitWindow[] }
   | { type: 'usage'; usage: Usage }
   | { type: 'model'; model: string }
+  /** The CLI's own conversation id; pass it back as `session.resume` to continue. */
+  | { type: 'session'; id: string }
   | { type: 'done'; result: string; usage: Usage; durationMs: number; costUsd: number | null; model: string | null }
   | { type: 'error'; message: string };
 

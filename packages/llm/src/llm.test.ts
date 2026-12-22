@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClaudeParser, createCodexParser, parseClaudeAuth, parseCodexAuth } from './parse';
-import { cliEnv, providerStatus, runPrompt } from './providers';
+import { SessionNotFoundError, cliEnv, providerStatus, runPrompt } from './providers';
 import type { RunEvent } from './types';
 
 const j = (o: unknown) => JSON.stringify(o);
@@ -176,6 +176,43 @@ describe('runPrompt', () => {
     const codex = await run('codex');
     expect(codex[codex.indexOf('--sandbox') + 1]).toBe('workspace-write');
     expect(codex).toEqual(expect.arrayContaining(['sandbox_workspace_write.network_access=false', 'sandbox_workspace_write.writable_roots=[]']));
+  });
+
+  it('starts, resumes and reports sessions, staying read-only', async () => {
+    const id = '01a29b69-8c4b-70b1-a510-a11e7477f08d';
+    const echo = `process.stdin.resume(); process.stdin.on('end', () => {
+      const text = JSON.stringify(process.argv.slice(2));
+      console.log(JSON.stringify({ type: 'system', subtype: 'init', model: 'm', session_id: '${id}' }));
+      console.log(JSON.stringify({ type: 'thread.started', thread_id: '${id}' }));
+      console.log(JSON.stringify({ type: 'result', subtype: 'success', result: text }));
+      console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }));
+    });`;
+    const run = async (p: 'claude-code' | 'codex', resume: string | null) => {
+      const events: RunEvent[] = [];
+      const done = await runPrompt(p, { prompt: 'q', tools: 'read', cwd: dir, session: { resume }, binary: fakeCli(`session-${p}`, echo) }, (e) => events.push(e));
+      expect(events).toContainEqual({ type: 'session', id });
+      return JSON.parse(done.result) as string[];
+    };
+    const claude = await run('claude-code', null);
+    expect(claude).not.toContain('--no-session-persistence');
+    expect(claude).not.toContain('--resume');
+    const claudeAgain = await run('claude-code', id);
+    expect(claudeAgain[claudeAgain.indexOf('--resume') + 1]).toBe(id);
+    expect(claudeAgain).toEqual(expect.arrayContaining(['Read,Grep,Glob', 'dontAsk']));
+    expect(await run('codex', null)).not.toContain('--ephemeral');
+    const codexAgain = await run('codex', id);
+    expect(codexAgain.slice(0, 2)).toEqual(['exec', 'resume']);
+    expect(codexAgain).toEqual(expect.arrayContaining([id, 'sandbox_mode="read-only"']));
+    await expect(run('codex', '--last')).rejects.toThrow('Invalid session id');
+  });
+
+  it.each([
+    ['claude-code', 'No conversation found with session ID: x'],
+    ['codex', 'Error: thread/resume failed: no rollout found for thread id x'],
+  ] as const)('recognizes a missing %s session', async (p, message) => {
+    const bin = fakeCli(`gone-${p}`, `console.error(${JSON.stringify(message)}); process.exitCode = 1;`);
+    const session = { resume: '01a29b69-8c4b-70b1-a510-a11e7477f08d' };
+    await expect(runPrompt(p, { prompt: 'q', cwd: dir, session, binary: bin }, () => {})).rejects.toBeInstanceOf(SessionNotFoundError);
   });
 
   it('settles a cancelled run only after the CLI has exited', async () => {
