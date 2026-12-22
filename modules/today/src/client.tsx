@@ -47,21 +47,6 @@ function Kbd({ children }: { children: string }) {
   );
 }
 
-function WelcomeWidget() {
-  return (
-    <div className="space-y-2 text-sm leading-relaxed text-fg/90">
-      <p>
-        Kaizen is your cockpit: you <span className="text-accent">command, review and reflect</span> here. You
-        never write code here.
-      </p>
-      <p className="text-muted">
-        Add a project (⌘K → "Add project…"), capture notes and decisions next to it, review your changes, and ask
-        Claude or Codex about any commit or diff from the project's Ask tab. Agents plug in here next.
-      </p>
-    </div>
-  );
-}
-
 function ShortcutsWidget() {
   const { modules } = useShell();
   const navs = modules.filter((m) => m.nav?.shortcut);
@@ -96,7 +81,6 @@ export default defineClientModule({
   nav: { order: 0, shortcut: 't' },
   page: TodayPage,
   widgets: [
-    { id: 'today.welcome', title: 'Welcome', component: WelcomeWidget, span: 2, order: 0 },
     { id: 'today.shortcuts', title: 'Shortcuts', component: ShortcutsWidget, order: 1 },
   ],
   commands: [
