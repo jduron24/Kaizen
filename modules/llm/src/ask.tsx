@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { Bot, MessageSquarePlus, Pencil, Send, Sparkles, Trash2 } from 'lucide-react';
+import { Bot, MessageSquarePlus, Pencil, Send, Sparkles, SquareTerminal, Trash2 } from 'lucide-react';
 import { errorMessage, useCrumbs, useKaizenEvents, useShell } from '@kaizen/module-sdk/client';
 import { Badge, Button, EmptyState, Input, Select, Spinner, Textarea, relativeTime, useQuery } from '@kaizen/ui';
 import type { ProjectTabProps } from '@kaizen/projects/client';
@@ -55,6 +55,9 @@ function useAgents(projectId?: string): ChatAgent[] {
   return (q.data ?? []).filter((a) => a.projectIds.length === 0 || a.projectIds.includes(projectId!));
 }
 
+/** Unsent messages, so leaving a chat for a moment doesn't lose what you were typing. */
+const drafts = new Map<string, string>();
+
 /** The question box. Sends to `chat`, starts a new chat, or (with neither) asks a one-off question. */
 export function AskComposer({
   projectId,
@@ -72,7 +75,12 @@ export function AskComposer({
   autoFocus?: boolean;
 }) {
   const { toast } = useShell();
-  const [prompt, setPrompt] = useState('');
+  const draftKey = chat?.id ?? `new:${projectId ?? ''}`;
+  const [prompt, setPrompt] = useState(() => drafts.get(draftKey) ?? '');
+  useEffect(() => {
+    if (prompt) drafts.set(draftKey, prompt);
+    else drafts.delete(draftKey);
+  }, [draftKey, prompt]);
   /** A provider, `agent:<id>`, or '' for the default. */
   const [picked, setPicked] = useState('');
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
@@ -396,15 +404,19 @@ function ChatView({
         ))}
       </div>
       <div className="sticky bottom-0 mt-6 space-y-2 border-t border-border bg-bg py-3">
-        {context ? (
-          <ContextBar context={context} onRemove={() => navigate(`${base}/chat/${id}`)} />
-        ) : (
-          project.isGit && (
+        {context && <ContextBar context={context} onRemove={() => navigate(`${base}/chat/${id}`)} />}
+        <div className="flex items-center justify-between gap-3">
+          {!context && project.isGit ? (
             <button className="text-xs text-accent hover:underline" onClick={() => navigate(`${base}/chat/${id}/working`)}>
               Include uncommitted changes
             </button>
-          )
-        )}
+          ) : (
+            <span />
+          )}
+          <button title="Open this project's terminal. ⌘J again comes back here." className="flex items-center gap-1.5 text-xs text-muted hover:text-fg" onClick={() => navigate(`/projects/${project.id}/terminal`)}>
+            <SquareTerminal className="h-3.5 w-3.5" /> Terminal <kbd className="font-mono text-[11px]">⌘J</kbd>
+          </button>
+        </div>
         <AskComposer
           projectId={project.id}
           chat={c}

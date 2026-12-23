@@ -17,7 +17,7 @@ pnpm typecheck  # all packages
 pnpm build      # production bundles in apps/desktop/out
 ```
 
-Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g c` Changes · `g n` Notes · `g a` Agents · `g l` LLM Hub · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note. In a project's Terminal: `⌘T` new tab · `⌘W` close tab · `⌘1`–`⌘9` switch.
+Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g c` Changes · `g n` Notes · `g a` Agents · `g l` LLM Hub · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note. In a project: `⌘J` to its terminal and back. In a project's Terminal: `⌘T` new tab · `⌘W` close tab · `⌘1`–`⌘9` switch.
 
 Open Kaizen from any terminal by typing `work`. Set it up once, from the repo root:
 `mkdir -p ~/.local/bin && ln -s "$PWD/bin/work" ~/.local/bin/work` (`~/.local/bin` must be on your PATH).

@@ -61,6 +61,10 @@ function ShortcutsWidget() {
         <Kbd>⌘\</Kbd>
       </li>
       <li className="flex items-center justify-between">
+        <span className="text-muted">Project terminal and back</span>
+        <Kbd>⌘J</Kbd>
+      </li>
+      <li className="flex items-center justify-between">
         <span className="text-muted">Show / hide Kaizen (anywhere)</span>
         <Kbd>⌥Space</Kbd>
       </li>

@@ -333,6 +333,25 @@ function OverviewTab({ project, onChange }: { project: ProjectDetail; onChange()
   );
 }
 
+/** Where you were in each project before ⌘J took you to its terminal. */
+const beforeTerminal = new Map<string, string>();
+
+/** ⌘J: to the project's terminal, and back to where you were. */
+function useTerminalToggle(id: string, tabId: string, rest: string, enabled: boolean) {
+  const { navigate } = useShell();
+  useEffect(() => {
+    if (!enabled) return;
+    if (tabId !== 'terminal') beforeTerminal.set(id, `/projects/${id}/${tabId}${rest}`);
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'j' || e.repeat) return;
+      e.preventDefault();
+      navigate(tabId === 'terminal' ? (beforeTerminal.get(id) ?? `/projects/${id}/ask`) : `/projects/${id}/terminal`);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [id, tabId, rest, enabled, navigate]);
+}
+
 function ProjectDetailView({ id, tabId, rest }: { id: string; tabId: string; rest: string }) {
   const { navigate, toast } = useShell();
   const q = useQuery(() => api.get({ id }), [id]);
@@ -343,6 +362,7 @@ function ProjectDetailView({ id, tabId, rest }: { id: string; tabId: string; res
   const tabs = [{ id: 'overview', title: 'Overview' }, ...extensionTabs.map((t) => ({ id: t.id, title: t.title }))];
   const active = tabs.some((t) => t.id === tabId) ? tabId : 'overview';
   const p = q.data;
+  useTerminalToggle(id, active, rest, extensionTabs.some((t) => t.id === 'terminal'));
   useCrumbs(p ? [p.name, tabs.find((t) => t.id === active)!.title] : null);
 
   const act = (fn: () => Promise<unknown>) => () =>
