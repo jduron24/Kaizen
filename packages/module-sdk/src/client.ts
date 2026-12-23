@@ -96,11 +96,16 @@ export function useKaizenEvents(handler: (event: KaizenEvent) => void): void {
   useEffect(() => window.kaizen.onEvent((e) => ref.current(e)), []);
 }
 
+export interface ToastOptions {
+  /** Makes the message clickable. It then stays longer, in the corner. Lines after the first are shown smaller. */
+  onClick?(): void;
+}
+
 export interface ShellContextValue {
   modules: ClientModule[];
   navigate(path: string): void;
   /** Show a short, temporary message. */
-  toast(message: string, kind?: 'info' | 'error'): void;
+  toast(message: string, kind?: 'info' | 'error', opts?: ToastOptions): void;
   /** Set the top-bar breadcrumbs for the current route. The deepest `level` wins. */
   setCrumbs(level: number, parts: string[] | null): void;
 }

@@ -21,7 +21,7 @@ Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g 
 
 Open Kaizen from any terminal by typing `work`. Set it up once, from the repo root:
 `mkdir -p ~/.local/bin && ln -s "$PWD/bin/work" ~/.local/bin/work` (`~/.local/bin` must be on your PATH).
-It runs the built app with the same data as `pnpm dev`, rebuilds only when the source changed, and shows the existing window if Kaizen is already open. To pick up code changes, quit Kaizen (⌘Q) and run `work` again.
+It runs the built app with the same data as `pnpm dev`, rebuilds only when the source changed, signs Electron for this Mac so notifications work, and shows the existing window if Kaizen is already open. To pick up code changes, quit Kaizen (⌘Q) and run `work` again.
 
 Run a throwaway instance with its own data (it won't collide with your normal one):
 `KAIZEN_USER_DATA=/tmp/kaizen-scratch pnpm dev`
@@ -42,6 +42,7 @@ modules/changes       Read-only working tree, history, branches, diffs, PRs, and
 modules/llm           LLM Hub: subscriptions + plan limits, model profiles, usage, and "Ask": chats about a project that remember what was said, with a commit, PR or diff attached and your own notes beside each one, answered by Claude, Codex or one of your agents (`@name`)
 modules/agents        Agents: define once, sync to Claude Code (subagent) and Codex (skill), run them on a project (they can edit files, with review and undo)
 modules/terminal      Terminal tabs in every project, running your own shell in the project's folder (node-pty + xterm.js)
+modules/notifications Bell, pop-ups and macOS notifications when an agent, chat or long terminal command finishes, each opening its result
 modules/notes         Notes, ADRs and Mermaid diagrams as markdown files, with full-text search
 ```
 
@@ -72,7 +73,7 @@ Modules extend each other through **extension points**. For example, Notes adds 
 extensions: [{ point: 'project.tab', id: 'architecture', title: 'Architecture', component: ArchitectureTab }]
 ```
 
-Existing points: `project.tab`, `project.overview`, `settings.section`, `nav.footer` (small widgets at the bottom of the left bar). Server halves can call each other with `ctx.invoke('projects', 'resolve', { id })`. Server code gets Electron features (folder picker, Finder, browser, open in editor or terminal) through `ctx.host`, so modules never import Electron.
+Existing points: `project.tab`, `project.overview`, `settings.section`, `nav.footer` (small widgets at the bottom of the left bar), `topbar.item` (top-right buttons; props `{ path }`). Server halves can call each other with `ctx.invoke('projects', 'resolve', { id })`. Server code gets Electron features (folder picker, Finder, browser, open in editor or terminal) through `ctx.host`, so modules never import Electron.
 
 Notes live in `<data folder>/notes/<projectId | inbox>/*.md`. Edit them anywhere: Kaizen watches the folder.
 

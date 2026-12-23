@@ -19,6 +19,7 @@
     "@kaizen/llm-hub": "workspace:*",
     "@kaizen/module-sdk": "workspace:*",
     "@kaizen/notes": "workspace:*",
+    "@kaizen/notifications": "workspace:*",
     "@kaizen/projects": "workspace:*",
     "@kaizen/terminal": "workspace:*",
     "@kaizen/today": "workspace:*",

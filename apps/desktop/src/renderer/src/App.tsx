@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ShellContext, moduleClient, type ShellContextValue } from '@kaizen/module-sdk/client';
+import { ShellContext, moduleClient, useKaizenEvents, type ShellContextValue } from '@kaizen/module-sdk/client';
 import type { SystemModule } from '@kaizen/core';
 import { ErrorBoundary } from '@kaizen/ui';
 import { clientModules } from './modules';
@@ -38,11 +38,16 @@ export function App() {
       return !open;
     });
 
-  const toast = useCallback<ShellContextValue['toast']>((message, kind = 'info') => {
+  const toast = useCallback<ShellContextValue['toast']>((message, kind = 'info', opts) => {
     const id = ++toastId.current;
-    setToasts((t) => [...t.slice(-3), { id, message, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : 3000);
+    setToasts((t) => [...t.slice(-3), { id, message, kind, onClick: opts?.onClick }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), opts?.onClick ? 8000 : kind === 'error' ? 6000 : 3000);
   }, []);
+
+  // Clicking a system notification opens its page.
+  useKaizenEvents((e) => {
+    if (e.type === 'app.navigate') navigate((e.payload as { path: string }).path);
+  });
 
   const setCrumbs = useCallback<ShellContextValue['setCrumbs']>((level, parts) => {
     setCrumbState((prev) => {
@@ -73,6 +78,7 @@ export function App() {
     <ShellContext.Provider value={shell}>
       <div className="flex h-full flex-col">
         <TopBar
+          path={path}
           module={active}
           crumbs={pageCrumbs}
           onPalette={() => setPaletteOpen(true)}
@@ -99,7 +105,7 @@ export function App() {
         </div>
       </div>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} modules={clientModules} toast={toast} />
-      <Toasts toasts={toasts} />
+      <Toasts toasts={toasts} onDismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     </ShellContext.Provider>
   );
 }

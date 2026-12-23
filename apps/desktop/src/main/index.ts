@@ -1,12 +1,13 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import { createKernel, type Kernel } from '@kaizen/core';
-import { IPC, type InvokeResult } from '@kaizen/module-sdk';
+import { IPC, type InvokeResult, type KaizenEvent } from '@kaizen/module-sdk';
 import projects from '@kaizen/projects/server';
 import notes from '@kaizen/notes/server';
 import changes from '@kaizen/changes/server';
 import llm from '@kaizen/llm-hub/server';
 import terminal from '@kaizen/terminal/server';
+import notifications from '@kaizen/notifications/server';
 import { createAgentsModule } from '@kaizen/agents/server';
 import { createDesktopModule, DEFAULT_HOTKEY } from './desktopModule';
 import { createHostServices } from './host';
@@ -77,6 +78,13 @@ function showWindow() {
   win.focus();
 }
 
+/** Bring Kaizen forward on a page, e.g. from a system notification. */
+function openPage(path: string) {
+  showWindow();
+  const event: KaizenEvent = { id: 0, type: 'app.navigate', source: 'system', payload: { path }, ts: new Date().toISOString(), ephemeral: true };
+  win?.webContents.send(IPC.event, event);
+}
+
 function toggleWindow() {
   if (win && win.isVisible() && win.isFocused()) win.hide();
   else showWindow();
@@ -125,8 +133,8 @@ if (!app.requestSingleInstanceLock()) {
     kernel = await createKernel({
       dataDir: app.getPath('userData'),
       appVersion: app.getVersion(),
-      host: createHostServices(() => win),
-      modules: [createDesktopModule({ hotkeyRegistered: () => hotkeyRegistered }), projects, notes, changes, llm, terminal, createAgentsModule({ env: agentFileEnv() })],
+      host: createHostServices(() => win, openPage),
+      modules: [createDesktopModule({ hotkeyRegistered: () => hotkeyRegistered }), projects, notes, changes, llm, terminal, notifications, createAgentsModule({ env: agentFileEnv() })],
     });
     registerIpc(kernel);
 

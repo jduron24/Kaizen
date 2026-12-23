@@ -49,6 +49,8 @@ if ! running && stale; then
   touch -r "$started" "$stamp"
 fi
 
+if ! running; then "$repo/bin/sign-electron"; fi
+
 electron="$(cd "$desktop" && node -p "require('electron')")"
 
 # Editors' built-in terminals can set these; they'd stop Electron opening a window.

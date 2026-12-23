@@ -74,6 +74,16 @@ describe('terminal', () => {
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), WAIT);
   });
 
+  it('passes on a bell from a program, but not from the shell', async () => {
+    const t = await call<TerminalInfo>('create', { projectId });
+    const heard: unknown[] = [];
+    k.on('terminal.attention', (e) => void heard.push(e.payload));
+    await call('write', { id: t.id, data: "printf 'shell\\007\\n'\r" });
+    await vi.waitFor(async () => expect(await history(t.id)).toContain('shell\x07'), WAIT);
+    await call('write', { id: t.id, data: `perl -e '$|=1; sleep 1; print "\\e]9;all done\\a"; sleep 2'\r` });
+    await vi.waitFor(() => expect(heard).toEqual([{ id: t.id, projectId, label: 'Terminal 1', command: expect.stringContaining('perl'), message: 'all done' }]), WAIT);
+  });
+
   it('removes the tab when the shell exits, and with its project', async () => {
     const t = await call<TerminalInfo>('create', { projectId });
     await call('write', { id: t.id, data: 'exit\r' });

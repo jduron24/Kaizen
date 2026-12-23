@@ -1,7 +1,10 @@
 import { PanelRight, Search } from 'lucide-react';
-import type { ClientModule } from '@kaizen/module-sdk/client';
+import { useExtensions, type ClientModule } from '@kaizen/module-sdk/client';
+import { ErrorBoundary } from '@kaizen/ui';
 
 interface Props {
+  /** The current route. */
+  path: string;
   module?: ClientModule;
   /** Set by the page; falls back to just the module title. */
   crumbs?: string[];
@@ -10,7 +13,8 @@ interface Props {
   onToggleActivity(): void;
 }
 
-export function TopBar({ module, crumbs: pageCrumbs, onPalette, activityOpen, onToggleActivity }: Props) {
+export function TopBar({ path, module, crumbs: pageCrumbs, onPalette, activityOpen, onToggleActivity }: Props) {
+  const items = useExtensions('topbar.item');
   const isMac = window.kaizen.platform === 'darwin';
   const crumbs = ['Kaizen', module?.title ?? '—', ...(pageCrumbs ?? [])];
   return (
@@ -36,6 +40,11 @@ export function TopBar({ module, crumbs: pageCrumbs, onPalette, activityOpen, on
           <span>Search or run a command</span>
           <kbd className="font-mono text-[11px]">⌘K</kbd>
         </button>
+        {items.map((x) => (
+          <ErrorBoundary key={x.id} label={x.title}>
+            <x.component path={path} />
+          </ErrorBoundary>
+        ))}
         <button
           onClick={onToggleActivity}
           title="Toggle activity (⌘\)"

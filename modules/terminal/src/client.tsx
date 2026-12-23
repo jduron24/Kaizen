@@ -145,8 +145,10 @@ function TerminalTab({ project, subpath }: ProjectTabProps) {
     if (e.type === 'terminal.changed' && (e.payload as { projectId: string }).projectId === project.id) void load().catch(() => {});
   });
   useEffect(() => {
-    if (active) lastShown.set(project.id, active.id);
-  }, [project.id, active?.id]);
+    if (!active) return;
+    lastShown.set(project.id, active.id);
+    if (!subpath.split('/').some(Boolean)) navigate(`/projects/${project.id}/terminal/${active.id}`); // so others can tell which one is on screen
+  }, [project.id, active?.id, subpath, navigate]);
   useCrumbs(active ? [project.name, 'Terminal', label(active)] : null, 2);
 
   const show = (id: string) => navigate(`${base}/${id}`);

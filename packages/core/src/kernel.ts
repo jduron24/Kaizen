@@ -89,6 +89,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     revealPath: unavailable('revealPath'),
     openExternal: unavailable('openExternal'),
     openInApp: unavailable('openInApp'),
+    notify: unavailable('notify'),
     ...options.host,
   };
   const db = openDatabase(options.dbPath ?? `${options.dataDir}/kaizen.db`);

@@ -9,7 +9,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "dev": "pnpm --filter @kaizen/desktop dev",
+    "dev": "bin/sign-electron && pnpm --filter @kaizen/desktop dev",
     "build": "pnpm --filter @kaizen/desktop build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run"

@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
-import { dialog, shell, type BrowserWindow } from 'electron';
+import { app, dialog, Notification, shell, type BrowserWindow } from 'electron';
 import type { HostServices } from '@kaizen/module-sdk';
 
 /** Electron implementations of the services modules can ask the host for. */
-export function createHostServices(getWindow: () => BrowserWindow | null): HostServices {
+export function createHostServices(getWindow: () => BrowserWindow | null, openPage: (path: string) => void): HostServices {
+  /** Notifications on screen; without a reference their click handlers can be garbage-collected. */
+  const shown = new Set<Notification>();
   return {
     async pickDirectory(opts) {
       const win = getWindow();
@@ -37,6 +39,27 @@ export function createHostServices(getWindow: () => BrowserWindow | null): HostS
         execFile('open', ['-a', appName, path], (err, _out, stderr) =>
           err ? reject(new Error(stderr.trim() || `Couldn't open ${appName}`)) : resolve(),
         );
+      });
+    },
+
+    async notify({ title, body, path }) {
+      if (!Notification.isSupported()) throw new Error('System notifications are not supported here');
+      const n = new Notification({ title, body, silent: true });
+      shown.add(n);
+      if (shown.size > 50) shown.delete(shown.values().next().value!);
+      n.on('click', () => {
+        shown.delete(n);
+        openPage(path);
+      });
+      await new Promise<void>((resolve, reject) => {
+        n.on('show', () => resolve());
+        n.on('failed', (_e, error) => {
+          shown.delete(n);
+          app.dock?.bounce('informational'); // at least hint at it
+          reject(new Error(error));
+        });
+        setTimeout(resolve, 5000); // no answer yet, e.g. while macOS asks for permission
+        n.show();
       });
     },
   };

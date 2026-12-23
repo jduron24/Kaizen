@@ -199,6 +199,9 @@ importers:
       '@kaizen/notes':
         specifier: workspace:*
         version: link:../../modules/notes
+      '@kaizen/notifications':
+        specifier: workspace:*
+        version: link:../../modules/notifications
       '@kaizen/projects':
         specifier: workspace:*
         version: link:../../modules/projects
@@ -390,6 +393,31 @@ importers:
       '@kaizen/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+
+  modules/notifications:
+    dependencies:
+      '@kaizen/module-sdk':
+        specifier: workspace:*
+        version: link:../../packages/module-sdk
+      '@kaizen/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      lucide-react:
+        specifier: ^1.94.0
+        version: 1.94.0(@types/react@19.3.4)(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+    devDependencies:
+      '@kaizen/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@kaizen/projects':
+        specifier: workspace:*
+        version: link:../projects
       '@types/react':
         specifier: ^19.3.4
         version: 19.3.4

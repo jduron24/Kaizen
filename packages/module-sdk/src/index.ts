@@ -65,6 +65,8 @@ export interface HostServices {
   openExternal(url: string): Promise<void>;
   /** Open a folder in an app, e.g. your editor (`Visual Studio Code`, `Cursor`). */
   openInApp(path: string, app: string): Promise<void>;
+  /** Show a system notification. Clicking it brings Kaizen forward on `path`. */
+  notify(n: { title: string; body: string; path: string }): Promise<void>;
 }
 
 export interface ModuleContext {

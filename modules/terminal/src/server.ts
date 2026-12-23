@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { spawn, type IPty } from 'node-pty';
 import { defineServerModule } from '@kaizen/module-sdk';
+import { createBellReader } from './bell';
 
 export interface TerminalInfo {
   id: string;
@@ -40,6 +41,21 @@ interface Session {
   /** Output not sent to the window yet. */
   pending: string;
   timer: NodeJS.Timeout | null;
+  /** What has been running, and since when. */
+  busy: { command: string; since: number } | null;
+  readBell: ReturnType<typeof createBellReader>;
+  bellAt: number;
+}
+
+/** Live-only: a command that took a while ended (`terminal.finished`), or a program wants you (`terminal.attention`). */
+export interface TerminalSignal {
+  id: string;
+  projectId: string;
+  /** The tab's name. */
+  label: string;
+  command: string;
+  seconds?: number;
+  message?: string | null;
 }
 
 const HISTORY = 500_000;
@@ -48,6 +64,11 @@ const FLUSH_MS = 12;
 const MAX_PENDING = 64_000;
 /** A shell that fails this soon never worked, so its tab stays to show why. */
 const FAILED_START_MS = 2000;
+const WATCH_MS = 2000;
+/** Shorter commands end while you're still watching. */
+const LONG_COMMAND_MS = 30_000;
+/** A program that keeps ringing is only passed on this often. */
+const BELL_GAP_MS = 10_000;
 
 /** The environment for a new shell, without what leaks in from however Kaizen itself was started. */
 export function shellEnv(from: NodeJS.ProcessEnv): Record<string, string> {
@@ -99,12 +120,38 @@ export default defineServerModule({
       if (s.exitCode !== null) return null;
       const name = basename(s.pty.process).replace(/^-/, '');
       if (!name || name === s.shell || name === 'spawn-helper') return null;
+      if (s.shell === 'sh' && (name === 'bash' || name === 'dash')) return null; // what /bin/sh really is
       // Claude Code's program file is named after its version, e.g. "2.1.3".
       return /^\d+(\.\d+)+$/.test(name) ? 'claude' : name;
     }
 
     const info = (s: Session): TerminalInfo => ({ id: s.id, projectId: s.projectId, number: s.number, title: s.title, running: running(s), exitCode: s.exitCode });
     const changed = (projectId: string) => ctx.events.broadcast('terminal.changed', { projectId });
+
+    const signal = (s: Session, command: string, more: Partial<TerminalSignal>): TerminalSignal => ({ id: s.id, projectId: s.projectId, label: s.title ?? `Terminal ${s.number}`, command, ...more });
+
+    // Nothing announces that a command ended, so look at what each terminal is running.
+    const watch = setInterval(() => {
+      for (const s of sessions.values()) {
+        const command = running(s);
+        if (command) s.busy ??= { command, since: Date.now() };
+        else if (s.busy) {
+          const { command: ended, since } = s.busy;
+          s.busy = null;
+          const ms = Date.now() - since;
+          if (ms >= LONG_COMMAND_MS) ctx.events.broadcast('terminal.finished', signal(s, ended, { seconds: Math.round(ms / 1000) }));
+        }
+      }
+    }, WATCH_MS);
+
+    function heed(s: Session, data: string) {
+      const bell = s.readBell(data);
+      if (!bell || Date.now() - s.bellAt < BELL_GAP_MS) return;
+      const command = running(s);
+      if (!command) return; // the shell beeps at typing mistakes
+      s.bellAt = Date.now();
+      ctx.events.broadcast('terminal.attention', signal(s, command, { message: bell.message }));
+    }
 
     function flush(s: Session) {
       if (s.timer) clearTimeout(s.timer);
@@ -141,6 +188,7 @@ export default defineServerModule({
     });
     ctx.onDispose(() => {
       closing = true;
+      clearInterval(watch);
       for (const s of [...sessions.values()]) end(s);
     });
 
@@ -159,12 +207,13 @@ export default defineServerModule({
         const taken = new Set([...sessions.values()].filter((s) => s.projectId === projectId).map((s) => s.number));
         let number = 1;
         while (taken.has(number)) number++;
-        const s: Session = { id: randomUUID(), projectId, number, title: null, pty, shell: basename(shell), startedAt: Date.now(), exitCode: null, history: '', end: 0, pending: '', timer: null };
+        const s: Session = { id: randomUUID(), projectId, number, title: null, pty, shell: basename(shell), startedAt: Date.now(), exitCode: null, history: '', end: 0, pending: '', timer: null, busy: null, readBell: createBellReader(), bellAt: 0 };
         sessions.set(s.id, s);
 
         pty.onData((data) => {
           if (!sessions.has(s.id)) return;
           s.pending += data;
+          heed(s, data);
           if (s.pending.length > MAX_PENDING) pty.pause();
           s.timer ??= setTimeout(() => flush(s), FLUSH_MS);
         });
