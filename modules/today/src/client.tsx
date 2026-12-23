@@ -61,6 +61,14 @@ function ShortcutsWidget() {
         <Kbd>⌘\</Kbd>
       </li>
       <li className="flex items-center justify-between">
+        <span className="text-muted">Latest chat, then the one before</span>
+        <Kbd>⌘E</Kbd>
+      </li>
+      <li className="flex items-center justify-between">
+        <span className="text-muted">Chats from the last 30 minutes</span>
+        <Kbd>⌘1–5</Kbd>
+      </li>
+      <li className="flex items-center justify-between">
         <span className="text-muted">Project terminal and back</span>
         <Kbd>⌘J</Kbd>
       </li>

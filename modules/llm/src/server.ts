@@ -65,6 +65,21 @@ export interface ChatSummary {
   updatedAt: string;
 }
 
+/** A chat to jump back to. */
+export interface RecentChat {
+  id: string;
+  title: string;
+  projectId: string;
+  projectName: string;
+  running: boolean;
+}
+
+/** A chat you're working in, with a number that stays the same while it's on the bar. */
+export interface ActiveChat extends RecentChat {
+  /** 1–5. */
+  slot: number;
+}
+
 export interface ChatDetail extends ChatSummary {
   /** Oldest first. */
   runIds: string[];
@@ -194,6 +209,13 @@ const SYSTEM_WRITE = [
 const MAX_CONCURRENT = 3;
 const WRITE_TIMEOUT_MS = 30 * 60_000;
 const KEEP_SNAPSHOTS_DAYS = 14;
+/** How many chats the left bar holds, one per ⌘ number. */
+const ACTIVE_CHATS = 5;
+/** How long a chat stays there after your last message. */
+const ACTIVE_MS = 30 * 60_000;
+/** How many opened chats to remember for ⌘E and ⌘K. */
+const RECENT_CHATS = 10;
+
 /** How much of a chat is resent when its CLI session can't be resumed. */
 const TRANSCRIPT_CHARS = 80_000;
 const TRANSCRIPT_ANSWER_CHARS = 20_000;
@@ -328,6 +350,13 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
       function chatSummary(c: ChatRow): ChatSummary {
         const { n } = db.prepare('SELECT COUNT(*) AS n FROM llm_runs WHERE chat_id = ?').get(c.id) as { n: number };
         return { id: c.id, projectId: c.project_id, title: c.title, provider: c.provider, messages: n, running: chatRunning(c.id), updatedAt: c.updated_at };
+      }
+
+      const chatsChanged = () => ctx.events.broadcast('llm.chats', {});
+
+      async function withProject(c: ChatRow): Promise<RecentChat | null> {
+        const project = (await ctx.invoke('projects', 'resolve', { id: c.project_id }).catch(() => null)) as { name: string } | null;
+        return project && { id: c.id, title: c.title, projectId: c.project_id, projectName: project.name, running: chatRunning(c.id) }; // null: removed from Kaizen
       }
 
       function cleanChatTitle(title: unknown): string {
@@ -856,7 +885,51 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
         renameChat({ id, title }: { id: string; title: string }): ChatSummary {
           findChat(id);
           db.prepare('UPDATE llm_chats SET title = ? WHERE id = ?').run(cleanChatTitle(title), id);
+          chatsChanged();
           return chatSummary(findChat(id));
+        },
+
+        /** The chats on the left bar, by number: ones you messaged in the last 30 minutes, or that are still answering. */
+        async activeChats(): Promise<ActiveChat[]> {
+          // `updated_at` is when you last sent a message.
+          const rows = db
+            .prepare(
+              `SELECT c.*, EXISTS (SELECT 1 FROM llm_runs r WHERE r.chat_id = c.id AND r.status = 'running') AS busy
+               FROM llm_chats c WHERE c.updated_at >= ? OR busy ORDER BY busy DESC, c.updated_at DESC`,
+            )
+            .all(new Date(Date.now() - ACTIVE_MS).toISOString()) as unknown as ChatRow[];
+          const dropped = ctx.settings.get<Record<string, string>>('droppedChats', {});
+          const found = (await Promise.all(rows.filter((c) => dropped[c.id] !== c.updated_at).map(withProject))).filter((c) => c !== null).slice(0, ACTIVE_CHATS);
+
+          // Chats keep their number; new ones take the free numbers, in the order you started on them.
+          const before = ctx.settings.get<(string | null)[]>('chatSlots', []);
+          const slots = Array.from({ length: ACTIVE_CHATS }, (_, i) => (found.some((c) => c.id === before[i]) ? before[i]! : null));
+          for (const c of [...found].reverse()) if (!slots.includes(c.id)) slots[slots.indexOf(null)] = c.id;
+          if (slots.some((id, i) => id !== (before[i] ?? null))) ctx.settings.set('chatSlots', slots);
+          return found.map((c) => ({ ...c, slot: slots.indexOf(c.id) + 1 })).sort((a, b) => a.slot - b.slot);
+        },
+
+        /** Chats you had open, latest first, however long ago. */
+        async recentChats(): Promise<RecentChat[]> {
+          const opened = ctx.settings.get<string[]>('openedChats', []);
+          const latest = (db.prepare('SELECT id FROM llm_chats ORDER BY updated_at DESC LIMIT ?').all(RECENT_CHATS) as { id: string }[]).map((c) => c.id);
+          const byId = db.prepare('SELECT * FROM llm_chats WHERE id = ?');
+          const rows = [...new Set([...opened, ...latest])].map((id) => byId.get(id) as ChatRow | undefined).filter((c) => c !== undefined);
+          return (await Promise.all(rows.map(withProject))).filter((c) => c !== null).slice(0, RECENT_CHATS);
+        },
+
+        openedChat({ id }: { id: string }): void {
+          findChat(id);
+          ctx.settings.set('openedChats', [id, ...ctx.settings.get<string[]>('openedChats', []).filter((x) => x !== id)].slice(0, RECENT_CHATS));
+        },
+
+        /** Takes a chat off the bar until you message it again. */
+        dropActiveChat({ id }: { id: string }): void {
+          const c = findChat(id);
+          const cutoff = new Date(Date.now() - ACTIVE_MS).toISOString();
+          const dropped = Object.entries(ctx.settings.get<Record<string, string>>('droppedChats', {})).filter(([, at]) => at >= cutoff);
+          ctx.settings.set('droppedChats', { ...Object.fromEntries(dropped), [id]: c.updated_at });
+          chatsChanged();
         },
 
         /** Your own notes on a chat. They are never sent to Claude or Codex. */
@@ -880,6 +953,7 @@ export function createLlmModule({ binaries = {} }: { binaries?: Partial<Record<P
           db.prepare('DELETE FROM llm_runs WHERE chat_id = ?').run(id);
           db.prepare('DELETE FROM llm_chat_sessions WHERE chat_id = ?').run(id);
           db.prepare('DELETE FROM llm_chats WHERE id = ?').run(id);
+          chatsChanged();
           for (const r of edited) await dropSnapshot(r.id);
         },
 

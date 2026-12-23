@@ -6,6 +6,7 @@ import { projectsApi } from '@kaizen/projects/client';
 import { PROVIDERS, PROVIDER_INFO, type PlanLimits, type ProviderId, type ProviderStatus } from '@kaizen/llm/types';
 import type { Task } from './server';
 import { AskComposer, AskTab } from './ask';
+import { ActiveChats, chatPath } from './activeChats';
 import { ProviderIcon } from './icons';
 import { LimitBars, LimitsAge, UsageMeters, useLimits } from './limits';
 import { RunList, RunView, formatTokens, llmApi as api, providerName } from './run';
@@ -302,20 +303,28 @@ export default defineClientModule({
   widgets: [{ id: 'llm.subscriptions', title: 'Subscriptions', component: SubscriptionsWidget, order: 3 }],
   extensions: [
     { point: 'project.tab', id: 'ask', title: 'Ask', order: 6, component: AskTab },
+    { point: 'nav.list', id: 'llm.chats', title: 'Active chats', component: ActiveChats },
     { point: 'nav.footer', id: 'llm.usage', title: 'Plan usage', component: UsageMeters },
   ],
   commands: [
     { id: 'llm.hub', title: 'LLM Hub: subscriptions and usage', keywords: ['claude', 'codex', 'ai', 'limits'], run: ({ navigate }) => navigate('/llm') },
   ],
   async dynamicCommands() {
-    const projects = await projectsApi.list({ includeArchived: false });
-    return projects.flatMap((p) => [
+    const [projects, chats] = await Promise.all([projectsApi.list({ includeArchived: false }), api.recentChats()]);
+    const open = chats.map((c) => ({
+      id: `llm.chat.${c.id}`,
+      title: `Chat: ${c.projectName} · ${c.title}`,
+      group: 'Ask',
+      keywords: ['recent', 'conversation'],
+      run: ({ navigate }: { navigate(path: string): void }) => navigate(chatPath(c)),
+    }));
+    const about = projects.flatMap((p) => [
       {
         id: `llm.ask.${p.id}`,
         title: `Ask about ${p.name}`,
         group: 'Ask',
         keywords: [p.name, 'ai', 'claude', 'codex', 'question'],
-        run: ({ navigate }) => navigate(`/projects/${p.id}/ask`),
+        run: ({ navigate }: { navigate(path: string): void }) => navigate(`/projects/${p.id}/ask`),
       },
       ...(p.isGit
         ? [
@@ -329,5 +338,6 @@ export default defineClientModule({
           ]
         : []),
     ]);
+    return [...open, ...about];
   },
 });

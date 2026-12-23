@@ -86,7 +86,7 @@ export function App() {
           onToggleActivity={toggleActivity}
         />
         <div className="flex min-h-0 flex-1">
-          <NavRail modules={clientModules} activeId={active?.id} />
+          <NavRail path={path} modules={clientModules} activeId={active?.id} />
           <main className="min-w-0 flex-1 overflow-y-auto">
             {Page ? (
               <ErrorBoundary label={active?.title ?? 'This page'} resetKey={path}>

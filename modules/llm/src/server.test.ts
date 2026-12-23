@@ -332,6 +332,45 @@ describe('llm hub', () => {
       await expect(call('chatNotes', { id: a.chatId })).rejects.toThrow('Chat not found');
     });
 
+    it('shows chats messaged in the last 30 minutes on fixed numbers', async () => {
+      const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+      const message = (id: string, minutes: number) => k.db.prepare('UPDATE llm_chats SET updated_at = ? WHERE id = ?').run(ago(minutes), id);
+      const add = (id: string, minutes: number) =>
+        k.db.prepare("INSERT INTO llm_chats (id, project_id, title, provider, updated_at) VALUES (?, ?, ?, 'claude-code', ?)").run(id, projectId, id, ago(minutes));
+      const bar = async () => Object.fromEntries((await call<{ slot: number; id: string }[]>('activeChats')).map((c) => [c.slot, c.id]));
+      const recent = async () => (await call<{ id: string }[]>('recentChats')).map((c) => c.id);
+
+      add('old', 31);
+      add('a', 29);
+      add('b', 10);
+      expect(await bar()).toEqual({ 1: 'a', 2: 'b' });
+      await call('openedChat', { id: 'old' }); // opening isn't messaging
+      expect(await bar()).toEqual({ 1: 'a', 2: 'b' });
+      expect(await recent()).toEqual(['old', 'b', 'a']);
+
+      message('a', 45);
+      expect(await bar()).toEqual({ 2: 'b' });
+      k.db.prepare("INSERT INTO llm_runs (id, task, provider, title, prompt, status, created_at, chat_id) VALUES ('r', 'ask', 'claude-code', 't', 'p', 'running', ?, 'a')").run(ago(45));
+      expect(await bar()).toEqual({ 1: 'a', 2: 'b' }); // still answering
+      k.db.prepare("DELETE FROM llm_runs WHERE id = 'r'").run();
+      message('old', 0);
+      expect(await bar()).toEqual({ 1: 'old', 2: 'b' });
+
+      await call('dropActiveChat', { id: 'b' });
+      expect(await bar()).toEqual({ 1: 'old' });
+      message('b', 5);
+      expect(await bar()).toEqual({ 1: 'old', 2: 'b' });
+
+      for (const [i, id] of ['c', 'd', 'e', 'f'].entries()) add(id, 4 - i);
+      expect(await bar()).toEqual({ 1: 'old', 2: 'c', 3: 'd', 4: 'e', 5: 'f' }); // six is one too many: b is the oldest
+      await call('deleteChat', { id: 'c' });
+      expect(await bar()).toEqual({ 1: 'old', 2: 'b', 3: 'd', 4: 'e', 5: 'f' });
+      await expect(call('openedChat', { id: 'nope' })).rejects.toThrow('Chat not found');
+      await k.invoke('projects', 'remove', { id: projectId });
+      expect(await bar()).toEqual({});
+      expect(await recent()).toEqual([]);
+    });
+
     it('leaves one-off questions and agent runs out, and renames and deletes', async () => {
       const old = await waitFor((await call<Started>('ask', { projectId, prompt: 'one-off' })).runId);
       expect(old.chatId).toBeNull();

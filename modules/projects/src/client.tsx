@@ -46,6 +46,7 @@ import { projectsApi } from './api';
 export type { Project, ProjectDetail } from './server';
 
 export { projectsApi } from './api';
+export { ProjectIcon } from './ProjectIcon';
 const api = projectsApi;
 
 /**

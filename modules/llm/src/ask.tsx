@@ -342,6 +342,7 @@ function ChatView({
   const base = `/projects/${project.id}/ask`;
   const chat = useQuery(() => api.chat({ id }), [id]);
   const [name, setName] = useState<string | null>(null);
+  useEffect(() => void api.openedChat({ id }).catch(() => {}), [id]);
   const turns = useRef<HTMLDivElement>(null);
   const toBottom = useStickToBottom(turns, Boolean(chat.data));
   useKaizenEvents((e) => {

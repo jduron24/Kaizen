@@ -17,7 +17,7 @@ pnpm typecheck  # all packages
 pnpm build      # production bundles in apps/desktop/out
 ```
 
-Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g c` Changes · `g n` Notes · `g a` Agents · `g l` LLM Hub · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note. In a project: `⌘J` to its terminal and back. In a project's Terminal: `⌘T` new tab · `⌘W` close tab · `⌘1`–`⌘9` switch.
+Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g c` Changes · `g n` Notes · `g a` Agents · `g l` LLM Hub · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note. `⌘E` latest chat · `⌘1`–`⌘5` chats you messaged in the last 30 minutes (in the left bar). In a project: `⌘J` to its terminal and back. In a project's Terminal: `⌘T` new tab · `⌘W` close tab · `⌘1`–`⌘9` switch.
 
 Open Kaizen from any terminal by typing `work`. Set it up once, from the repo root:
 `mkdir -p ~/.local/bin && ln -s "$PWD/bin/work" ~/.local/bin/work` (`~/.local/bin` must be on your PATH).
@@ -73,7 +73,7 @@ Modules extend each other through **extension points**. For example, Notes adds 
 extensions: [{ point: 'project.tab', id: 'architecture', title: 'Architecture', component: ArchitectureTab }]
 ```
 
-Existing points: `project.tab`, `project.overview`, `settings.section`, `nav.footer` (small widgets at the bottom of the left bar), `topbar.item` (top-right buttons; props `{ path }`). Server halves can call each other with `ctx.invoke('projects', 'resolve', { id })`. Server code gets Electron features (folder picker, Finder, browser, open in editor or terminal) through `ctx.host`, so modules never import Electron.
+Existing points: `project.tab`, `project.overview`, `settings.section`, `nav.list` (below the page icons in the left bar; props `{ path }`), `nav.footer` (small widgets at the bottom of the left bar), `topbar.item` (top-right buttons; props `{ path }`). Server halves can call each other with `ctx.invoke('projects', 'resolve', { id })`. Server code gets Electron features (folder picker, Finder, browser, open in editor or terminal) through `ctx.host`, so modules never import Electron.
 
 Notes live in `<data folder>/notes/<projectId | inbox>/*.md`. Edit them anywhere: Kaizen watches the folder.
 
