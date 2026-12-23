@@ -93,6 +93,22 @@ describe('terminal', () => {
     expect(await call('list')).toEqual([]);
   });
 
+  it('keeps handy commands per project', async () => {
+    type Saved = { id: string; command: string; note: string };
+    const commands = () => call<Saved[]>('commands', { projectId });
+    const a = await call<Saved>('saveCommand', { projectId, command: '  pnpm dev ', note: ' start   it ' });
+    await call('saveCommand', { projectId, command: 'git status' });
+    await call('saveCommand', { id: a.id, projectId, command: 'pnpm dev --open', note: a.note });
+    expect((await commands()).map((c) => [c.command, c.note])).toEqual([['pnpm dev --open', 'start it'], ['git status', '']]);
+    await expect(call('saveCommand', { projectId, command: 'a\nb' })).rejects.toThrow('one line');
+    await expect(call('saveCommand', { projectId, command: ' ' })).rejects.toThrow('Type a command');
+    await expect(call('saveCommand', { projectId: 'nope', command: 'x' })).rejects.toThrow('not found');
+    await call('removeCommand', { id: a.id });
+    expect(await commands()).toHaveLength(1);
+    await k.invoke('projects', 'remove', { id: projectId });
+    expect(await commands()).toEqual([]);
+  });
+
   it("doesn't leak Kaizen's own environment into the shell", () => {
     const env = shellEnv({ PATH: '/bin', HOME: '/me', npm_config_x: '1', NODE_ENV: 'development', ELECTRON_RUN_AS_NODE: '1', TERM_PROGRAM: 'Apple_Terminal', TERM_SESSION_ID: 'x' });
     expect(env).toEqual({ PATH: '/bin', HOME: '/me', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Kaizen', LANG: 'en_US.UTF-8' });

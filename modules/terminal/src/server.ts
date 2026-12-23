@@ -19,6 +19,14 @@ export interface TerminalInfo {
   exitCode: number | null;
 }
 
+/** A command you keep at hand in a project. */
+export interface SavedCommand {
+  id: string;
+  command: string;
+  /** What it does; may be empty. */
+  note: string;
+}
+
 /** Live-only: new output. `end` counts every character so far, to line it up with `attach`. */
 export interface TerminalData {
   id: string;
@@ -100,7 +108,22 @@ export default defineServerModule({
   id: 'terminal',
   name: 'Terminal',
   description: 'Terminal tabs inside each project.',
+  migrations: [
+    {
+      id: '001-commands',
+      up: `
+        CREATE TABLE terminal_commands (
+          id         TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          command    TEXT NOT NULL,
+          note       TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX terminal_commands_project ON terminal_commands (project_id);
+      `,
+    },
+  ],
   setup(ctx) {
+    const { db } = ctx;
     try {
       fixSpawnHelper();
     } catch (err) {
@@ -185,6 +208,7 @@ export default defineServerModule({
     ctx.events.on('project.removed', (e) => {
       const { id } = e.payload as { id: string };
       for (const s of [...sessions.values()]) if (s.projectId === id) end(s);
+      db.prepare('DELETE FROM terminal_commands WHERE project_id = ?').run(id);
     });
     ctx.onDispose(() => {
       closing = true;
@@ -252,6 +276,36 @@ export default defineServerModule({
         s.title = String(title).replace(/\s+/g, ' ').trim().slice(0, 60) || null;
         changed(s.projectId);
         return info(s);
+      },
+
+      /** The project's saved commands, oldest first. */
+      commands({ projectId }: { projectId: string }): SavedCommand[] {
+        return db.prepare('SELECT id, command, note FROM terminal_commands WHERE project_id = ? ORDER BY rowid').all(projectId) as unknown as SavedCommand[];
+      },
+
+      /** Adds a command, or changes the one with `id`. One line, so pasting it never runs anything by itself. */
+      async saveCommand({ id, projectId, command, note = '' }: { id?: string; projectId: string; command: string; note?: string }): Promise<SavedCommand> {
+        const line = String(command).trim();
+        if (!line) throw new Error('Type a command first');
+        if (/[\r\n]/.test(line)) throw new Error('Keep each command on one line');
+        if (line.length > 2000) throw new Error('That command is too long');
+        const saved = { id: id ?? randomUUID(), command: line, note: String(note).replace(/\s+/g, ' ').trim().slice(0, 200) };
+        if (id) {
+          const { changes } = db.prepare('UPDATE terminal_commands SET command = ?, note = ? WHERE id = ? AND project_id = ?').run(saved.command, saved.note, id, projectId);
+          if (!changes) throw new Error('That command was deleted');
+        } else {
+          await ctx.invoke('projects', 'resolve', { id: projectId }); // throws if there's no such project
+          db.prepare('INSERT INTO terminal_commands (id, project_id, command, note) VALUES (?, ?, ?, ?)').run(saved.id, projectId, saved.command, saved.note);
+        }
+        ctx.events.broadcast('terminal.commands', { projectId });
+        return saved;
+      },
+
+      removeCommand({ id }: { id: string }): void {
+        const row = db.prepare('SELECT project_id FROM terminal_commands WHERE id = ?').get(id) as { project_id: string } | undefined;
+        if (!row) return;
+        db.prepare('DELETE FROM terminal_commands WHERE id = ?').run(id);
+        ctx.events.broadcast('terminal.commands', { projectId: row.project_id });
       },
 
       /** Closes the tab and hangs up whatever is running in it. */

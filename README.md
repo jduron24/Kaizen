@@ -41,7 +41,7 @@ modules/projects      Projects: register repos, git summary, create and switch b
 modules/changes       Read-only working tree, history, branches, diffs, PRs, and a daily review of your commits
 modules/llm           LLM Hub: subscriptions + plan limits, model profiles, usage, and "Ask": chats about a project that remember what was said, with a commit, PR or diff attached and your own notes beside each one, answered by Claude, Codex or one of your agents (`@name`)
 modules/agents        Agents: define once, sync to Claude Code (subagent) and Codex (skill), run them on a project (they can edit files, with review and undo)
-modules/terminal      Terminal tabs in every project, running your own shell in the project's folder (node-pty + xterm.js)
+modules/terminal      Terminal tabs in every project, running your own shell in the project's folder (node-pty + xterm.js), with your handy commands saved above them
 modules/notifications Bell, pop-ups and macOS notifications when an agent, chat or long terminal command finishes, each opening its result
 modules/notes         Notes, ADRs and Mermaid diagrams as markdown files, with full-text search
 ```

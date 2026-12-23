@@ -4,6 +4,7 @@ import { defineClientModule, errorMessage, useCrumbs, useKaizenEvents, useShell 
 import { Button, EmptyState, Spinner } from '@kaizen/ui';
 import { projectsApi, type ProjectTabProps } from '@kaizen/projects/client';
 import type { TerminalInfo } from './server';
+import { CommandNotes } from './commands';
 import { forgetClosed, screenFor, terminalApi as api } from './screens';
 
 const label = (t: TerminalInfo) => t.title ?? t.running ?? `Terminal ${t.number}`;
@@ -201,33 +202,53 @@ function TerminalTab({ project, subpath }: ProjectTabProps) {
   }
 
   if (!tabs) return <Spinner />;
+  const notes = (
+    <CommandNotes
+      projectId={project.id}
+      onCopied={() => active && screenFor(active.id).term.focus()}
+      onInsert={
+        active &&
+        ((command) => {
+          const { term } = screenFor(active.id);
+          term.paste(command);
+          term.focus();
+        })
+      }
+    />
+  );
   if (!active)
     return (
-      <EmptyState
-        icon={SquareTerminal}
-        title={error ? "Couldn't start a terminal" : 'No terminals open'}
-        action={
-          <Button size="sm" icon={Plus} onClick={() => void create()}>
-            New terminal
-          </Button>
-        }
-      >
-        {error ?? `Opens your shell in ${project.name}'s folder.`}
-      </EmptyState>
+      <div className="space-y-3">
+        {notes}
+        <EmptyState
+          icon={SquareTerminal}
+          title={error ? "Couldn't start a terminal" : 'No terminals open'}
+          action={
+            <Button size="sm" icon={Plus} onClick={() => void create()}>
+              New terminal
+            </Button>
+          }
+        >
+          {error ?? `Opens your shell in ${project.name}'s folder.`}
+        </EmptyState>
+      </div>
     );
 
   return (
-    <div className="flex h-[calc(100vh-15.5rem)] min-h-80 flex-col overflow-hidden rounded-lg border border-border bg-bg">
-      <div className="flex items-center gap-1 border-b border-border bg-panel p-1">
-        <div role="tablist" aria-label="Terminals" className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
-          {tabs.map((t) => (
-            <TabButton key={t.id} t={t} active={t.id === active.id} onSelect={() => show(t.id)} onClose={() => void close(t.id)} onRename={(title) => void rename(t.id, title)} />
-          ))}
+    <div className="flex h-[calc(100vh-15.5rem)] min-h-96 flex-col gap-3">
+      {notes}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-bg">
+        <div className="flex items-center gap-1 border-b border-border bg-panel p-1">
+          <div role="tablist" aria-label="Terminals" className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+            {tabs.map((t) => (
+              <TabButton key={t.id} t={t} active={t.id === active.id} onSelect={() => show(t.id)} onClose={() => void close(t.id)} onRename={(title) => void rename(t.id, title)} />
+            ))}
+          </div>
+          <Button size="sm" variant="ghost" icon={Plus} title="New terminal (⌘T)" aria-label="New terminal" onClick={() => void create()} />
         </div>
-        <Button size="sm" variant="ghost" icon={Plus} title="New terminal (⌘T)" aria-label="New terminal" onClick={() => void create()} />
+        {active.exitCode !== null && <p className="border-b border-border px-3 py-1.5 text-xs text-red-400">Your shell stopped right after starting (exit code {active.exitCode}).</p>}
+        <TerminalScreen key={active.id} id={active.id} onShortcut={onShortcut} />
       </div>
-      {active.exitCode !== null && <p className="border-b border-border px-3 py-1.5 text-xs text-red-400">Your shell stopped right after starting (exit code {active.exitCode}).</p>}
-      <TerminalScreen key={active.id} id={active.id} onShortcut={onShortcut} />
     </div>
   );
 }
