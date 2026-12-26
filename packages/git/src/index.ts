@@ -51,5 +51,6 @@ export {
   type BranchList,
   type SwitchResult,
 } from './branch';
+export { stageFiles, unstageFiles, commitStaged, pushTarget, pushBranch, type PushTarget, type CommitResult } from './commit';
 export { lockRepo } from './write';
 export { startSnapshot, takeTree, snapshotDiff, countChanges, undoChanges, type Snapshot, type UndoResult } from './snapshot';

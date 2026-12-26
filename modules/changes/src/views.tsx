@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { CheckCircle2, Copy, ExternalLink, GitBranch, GitPullRequest, NotebookPen, RefreshCw, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowUp, CheckCircle2, Copy, ExternalLink, GitBranch, GitPullRequest, Minus, NotebookPen, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
 import { errorMessage, moduleClient, useKaizenEvents, useShell } from '@kaizen/module-sdk/client';
-import { Badge, Button, EmptyState, Select, Spinner, relativeTime, useQuery } from '@kaizen/ui';
+import { Badge, Button, EmptyState, Select, Spinner, Textarea, relativeTime, useQuery } from '@kaizen/ui';
 import { projectsApi, type ProjectDetail } from '@kaizen/projects/client';
 import { notesApi } from '@kaizen/notes/api';
 import { MarkdownView } from '@kaizen/notes/markdown';
@@ -75,71 +75,105 @@ function FileItem({
   status,
   active,
   onClick,
+  action,
 }: {
   path: string;
   origPath?: string;
   status: ReturnType<typeof codeToStatus>;
   active: boolean;
   onClick(): void;
+  action?: { kind: 'stage' | 'unstage'; disabled: boolean; run(): void };
 }) {
   const { dir, name } = splitPath(path);
+  const Icon = action?.kind === 'unstage' ? Minus : Plus;
+  const label = action?.kind === 'unstage' ? 'Unstage' : 'Stage';
   return (
-    <li>
+    <li className={`group flex items-center rounded ${active ? 'bg-raised text-fg' : 'text-fg/90 hover:bg-raised/60'}`}>
       <button
         onClick={onClick}
         title={origPath ? `${origPath} → ${path}` : path}
-        className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[13px] ${active ? 'bg-raised text-fg' : 'text-fg/90 hover:bg-raised/60'}`}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-[13px]"
       >
         <StatusLetter status={status} />
         <span className="truncate">{name}</span>
         <span className="ml-auto truncate text-[11px] text-muted">{dir}</span>
       </button>
+      {action && (
+        <button
+          aria-label={`${label} ${path}`}
+          title={label}
+          disabled={action.disabled}
+          onClick={action.run}
+          className="mr-1 shrink-0 rounded p-1 text-muted/60 hover:bg-border hover:text-fg group-hover:text-fg disabled:pointer-events-none"
+        >
+          <Icon className="h-3.5 w-3.5" />
+        </button>
+      )}
     </li>
   );
 }
 
-function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+function Group({ title, count, action, children }: { title: string; count: number; action?: ReactNode; children: ReactNode }) {
   if (!count) return null;
   return (
     <div className="mb-3">
-      <h3 className="mb-1 px-2 text-[11px] font-medium uppercase tracking-wider text-muted">
-        {title} <span className="text-muted/60">{count}</span>
-      </h3>
+      <div className="mb-1 flex h-5 items-center justify-between px-2">
+        <h3 className="text-[11px] font-medium uppercase tracking-wider text-muted">
+          {title} <span className="text-muted/60">{count}</span>
+        </h3>
+        {action}
+      </div>
       <ul>{children}</ul>
     </div>
   );
 }
 
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+/** Unsent commit messages by project, kept while you look at other pages. */
+const messages = new Map<string, string>();
+
 export function WorkingTreeView({ project, mode }: { project: ProjectDetail; mode: DiffMode }) {
+  const { toast } = useShell();
   const st = useQuery(() => api.status({ projectId: project.id }), [project.id]);
   usePolling(st.reload, 10_000);
   const [selected, setSelected] = useState<Selected>(null);
+  const [message, setMessage] = useState(() => messages.get(project.id) ?? '');
+  const [busy, setBusy] = useState<'stage' | 'commit' | 'push' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const working = useRef(false);
   const entries = st.data?.entries ?? [];
+
+  const write = (text: string) => {
+    setMessage(text);
+    if (text) messages.set(project.id, text);
+    else messages.delete(project.id);
+  };
 
   const groups = useMemo(() => {
     const conflicts: StatusEntry[] = [];
     const staged: StatusEntry[] = [];
-    const unstaged: StatusEntry[] = [];
-    const untracked: StatusEntry[] = [];
+    const changes: { entry: StatusEntry; kind: Kind }[] = [];
     for (const e of entries) {
       if (e.conflicted) conflicts.push(e);
-      else if (e.untracked) untracked.push(e);
+      else if (e.untracked) changes.push({ entry: e, kind: 'untracked' });
       else {
         if (e.staged) staged.push(e);
-        if (e.unstaged) unstaged.push(e);
+        if (e.unstaged) changes.push({ entry: e, kind: 'unstaged' });
       }
     }
-    return { conflicts, staged, unstaged, untracked };
+    return { conflicts, staged, changes };
   }, [entries]);
 
-  // Keep a valid selection: default to the first file.
+  // Keep a valid selection: stay on a file when it's staged or unstaged, else take the first one.
   useEffect(() => {
-    const all: Selected[] = [
+    const all: NonNullable<Selected>[] = [
       ...groups.staged.map((e) => ({ path: e.path, kind: 'staged' as const })),
-      ...groups.unstaged.map((e) => ({ path: e.path, kind: 'unstaged' as const })),
-      ...groups.untracked.map((e) => ({ path: e.path, kind: 'untracked' as const })),
+      ...groups.changes.map((c) => ({ path: c.entry.path, kind: c.kind })),
     ];
-    if (!selected || !all.some((s) => s!.path === selected.path && s!.kind === selected.kind)) setSelected(all[0] ?? null);
+    if (!selected || !all.some((s) => s.path === selected.path && s.kind === selected.kind)) {
+      setSelected(all.find((s) => s.path === selected?.path) ?? all[0] ?? null);
+    }
   }, [groups, selected]);
 
   const diff = useQuery(
@@ -150,6 +184,48 @@ export function WorkingTreeView({ project, mode }: { project: ProjectDetail; mod
   if (st.error) return <p className="text-sm text-red-400">{st.error}</p>;
   if (!st.data) return <Spinner />;
   const s = st.data;
+  const target = s.push;
+  const canPush = Boolean(target && (target.ahead > 0 || !target.published));
+
+  async function act(kind: 'stage' | 'commit' | 'push', fn: () => Promise<unknown>) {
+    if (working.current) return;
+    working.current = true;
+    setBusy(kind);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      working.current = false;
+      setBusy(null);
+      st.reload();
+    }
+  }
+
+  const stage = (paths: string[]) => void act('stage', () => api.stage({ projectId: project.id, paths }));
+  const unstage = (paths: string[]) => void act('stage', () => api.unstage({ projectId: project.id, paths }));
+
+  async function sendPush(to: { branch: string; remote: string }) {
+    setBusy('push');
+    const pushed = await api.push({ projectId: project.id, branch: to.branch, remote: to.remote });
+    toast(pushed.ahead ? `Pushed ${plural(pushed.ahead, 'commit')} to ${to.remote}/${to.branch}` : `Published ${to.branch} to ${to.remote}`);
+  }
+
+  const canCommit = groups.staged.length > 0 && message.trim() !== '' && busy === null;
+  const commit = (thenPush: boolean) => {
+    if (!canCommit) return;
+    void act('commit', async () => {
+      const c = await api.commitStaged({ projectId: project.id, message });
+      write('');
+      if (!thenPush || !target) return toast(`Committed ${plural(c.files, 'file')} to ${c.branch}`);
+      try {
+        await sendPush(target);
+      } catch (err) {
+        throw new Error(`Committed to ${c.branch}, but not pushed. ${errorMessage(err)}`);
+      }
+    });
+  };
 
   return (
     <div>
@@ -158,66 +234,134 @@ export function WorkingTreeView({ project, mode }: { project: ProjectDetail; mod
           <GitBranch className="h-3.5 w-3.5 text-muted" />
           <span className="font-mono">{s.branch ?? 'detached HEAD'}</span>
         </span>
-        {s.upstream && (
+        {target && (
           <span className="text-xs text-muted">
-            ↔ <span className="font-mono">{s.upstream}</span>
-            {s.ahead > 0 && <span className="ml-1.5 text-emerald-400">↑{s.ahead}</span>}
-            {s.behind > 0 && <span className="ml-1.5 text-accent">↓{s.behind}</span>}
+            → <span className="font-mono">{`${target.remote}/${target.branch}`}</span>
+            {!target.published && <span className="ml-1.5">not pushed yet</span>}
+            {target.behind > 0 && (
+              <span className="ml-1.5 text-accent" title={`${target.remote} has ${plural(target.behind, 'commit')} you don't have`}>
+                ↓{target.behind}
+              </span>
+            )}
           </span>
         )}
         <span className="text-xs text-muted">{entries.length} changed</span>
         <span className="ml-auto" />
         {entries.length > 0 && <AskAiButton project={project} target="working" label="Review with AI" />}
+        {target && canPush && (
+          <Button
+            size="sm"
+            variant={entries.length === 0 ? 'primary' : 'secondary'}
+            icon={ArrowUp}
+            disabled={busy !== null}
+            title={`Push to ${target.remote}/${target.branch}`}
+            onClick={() => void act('push', () => sendPush(target))}
+          >
+            {busy === 'push' ? 'Pushing…' : target.ahead > 0 ? `Push ${plural(target.ahead, 'commit')}` : 'Publish branch'}
+          </Button>
+        )}
         <Button variant="ghost" size="sm" icon={RefreshCw} title="Refresh" onClick={st.reload} />
       </Toolbar>
 
+      {error && (
+        <div role="alert" className="mb-3 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2">
+          <p className="max-h-40 min-w-0 flex-1 select-text overflow-y-auto whitespace-pre-wrap break-words text-xs text-red-400">{error}</p>
+          <button aria-label="Dismiss" onClick={() => setError(null)} className="rounded p-0.5 text-muted hover:text-fg">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {entries.length === 0 ? (
         <EmptyState icon={CheckCircle2} title="Working tree clean">
-          Nothing uncommitted on <span className="font-mono">{s.branch ?? 'HEAD'}</span>. Check History for what you've shipped.
+          {target && target.ahead > 0 ? (
+            <>
+              Everything is committed. {plural(target.ahead, 'commit')} on <span className="font-mono">{target.branch}</span> still to push.
+            </>
+          ) : (
+            <>
+              Nothing uncommitted on <span className="font-mono">{s.branch ?? 'HEAD'}</span>. Check History for what you've shipped.
+            </>
+          )}
         </EmptyState>
       ) : (
-        <div className="grid h-[calc(100vh-15.5rem)] min-h-[420px] grid-cols-[18rem_1fr] gap-4">
-          <Pane className="rounded-lg border border-border bg-panel p-2">
-            <Group title="Conflicts" count={groups.conflicts.length}>
-              {groups.conflicts.map((e) => (
-                <FileItem key={`c${e.path}`} path={e.path} status="conflict" active={false} onClick={() => {}} />
-              ))}
-            </Group>
-            <Group title="Staged" count={groups.staged.length}>
-              {groups.staged.map((e) => (
-                <FileItem
-                  key={`s${e.path}`}
-                  path={e.path}
-                  origPath={e.origPath}
-                  status={codeToStatus(e.staged)}
-                  active={selected?.path === e.path && selected.kind === 'staged'}
-                  onClick={() => setSelected({ path: e.path, kind: 'staged' })}
-                />
-              ))}
-            </Group>
-            <Group title="Changes" count={groups.unstaged.length}>
-              {groups.unstaged.map((e) => (
-                <FileItem
-                  key={`u${e.path}`}
-                  path={e.path}
-                  status={codeToStatus(e.unstaged)}
-                  active={selected?.path === e.path && selected.kind === 'unstaged'}
-                  onClick={() => setSelected({ path: e.path, kind: 'unstaged' })}
-                />
-              ))}
-            </Group>
-            <Group title="Untracked" count={groups.untracked.length}>
-              {groups.untracked.map((e) => (
-                <FileItem
-                  key={`n${e.path}`}
-                  path={e.path}
-                  status="added"
-                  active={selected?.path === e.path && selected.kind === 'untracked'}
-                  onClick={() => setSelected({ path: e.path, kind: 'untracked' })}
-                />
-              ))}
-            </Group>
-          </Pane>
+        <div className="grid h-[calc(100vh-20rem)] min-h-[420px] grid-cols-[20rem_1fr] gap-4">
+          <div className="flex min-h-0 flex-col rounded-lg border border-border bg-panel">
+            <div className="space-y-2 border-b border-border p-2.5">
+              <Textarea
+                aria-label="Commit message"
+                placeholder={groups.staged.length ? 'Commit message' : 'Stage files, then describe the change'}
+                rows={3}
+                value={message}
+                disabled={busy === 'commit' || busy === 'push'}
+                onChange={(e) => write(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.metaKey && !e.shiftKey && !e.repeat) {
+                    e.preventDefault();
+                    commit(false);
+                  }
+                }}
+                className="w-full resize-none text-[13px]"
+              />
+              <div className="flex gap-2">
+                <Button size="sm" variant="primary" className="flex-1" disabled={!canCommit} title="Commit what's staged (⌘↵)" onClick={() => commit(false)}>
+                  {busy === 'commit' ? 'Committing…' : groups.staged.length ? `Commit ${plural(groups.staged.length, 'file')}` : 'Commit'}
+                </Button>
+                {target && (
+                  <Button size="sm" icon={ArrowUp} disabled={!canCommit} title={`Commit, then push to ${target.remote}/${target.branch}`} onClick={() => commit(true)}>
+                    Commit & push
+                  </Button>
+                )}
+              </div>
+            </div>
+            <Pane className="flex-1 p-2">
+              <Group title="Conflicts" count={groups.conflicts.length}>
+                {groups.conflicts.map((e) => (
+                  <FileItem key={`c${e.path}`} path={e.path} status="conflict" active={false} onClick={() => {}} />
+                ))}
+              </Group>
+              <Group
+                title="Staged"
+                count={groups.staged.length}
+                action={<GroupAction label="Unstage all" disabled={busy !== null} onClick={() => unstage(groups.staged.map((e) => e.path))} />}
+              >
+                {groups.staged.map((e) => (
+                  <FileItem
+                    key={`s${e.path}`}
+                    path={e.path}
+                    origPath={e.origPath}
+                    status={codeToStatus(e.staged)}
+                    active={selected?.path === e.path && selected.kind === 'staged'}
+                    onClick={() => setSelected({ path: e.path, kind: 'staged' })}
+                    action={{ kind: 'unstage', disabled: busy !== null, run: () => unstage([e.path]) }}
+                  />
+                ))}
+              </Group>
+              <Group
+                title="Changes"
+                count={groups.changes.length}
+                action={
+                  <GroupAction
+                    label="Stage all"
+                    disabled={busy !== null}
+                    // Folders are repositories of their own, which can't be added here.
+                    onClick={() => stage(groups.changes.map((c) => c.entry.path).filter((p) => !p.endsWith('/')))}
+                  />
+                }
+              >
+                {groups.changes.map(({ entry: e, kind }) => (
+                  <FileItem
+                    key={`${kind}${e.path}`}
+                    path={e.path}
+                    status={codeToStatus(e.unstaged, e.untracked)}
+                    active={selected?.path === e.path && selected.kind === kind}
+                    onClick={() => setSelected({ path: e.path, kind })}
+                    action={{ kind: 'stage', disabled: busy !== null, run: () => stage([e.path]) }}
+                  />
+                ))}
+              </Group>
+            </Pane>
+          </div>
           <Pane>
             {diff.error && <p className="text-sm text-red-400">{diff.error}</p>}
             {diff.data ? (
@@ -231,6 +375,14 @@ export function WorkingTreeView({ project, mode }: { project: ProjectDetail; mod
         </div>
       )}
     </div>
+  );
+}
+
+function GroupAction({ label, disabled, onClick }: { label: string; disabled: boolean; onClick(): void }) {
+  return (
+    <button disabled={disabled} onClick={onClick} className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-raised hover:text-fg disabled:opacity-50">
+      {label}
+    </button>
   );
 }
 

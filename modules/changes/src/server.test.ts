@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createKernel, type Kernel } from '@kaizen/core';
 import projects from '@kaizen/projects/server';
-import type { Commit, FileDiff, WorkingTreeStatus } from '@kaizen/git';
+import type { Commit, FileDiff, PushTarget, WorkingTreeStatus } from '@kaizen/git';
 import changes, { type DayProject } from './server';
 
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
@@ -51,6 +51,28 @@ describe('changes', () => {
     expect(d).toMatchObject({ additions: 1, deletions: 1 });
     const u = await call<FileDiff>('fileDiff', { projectId, path: 'todo.md', kind: 'untracked' });
     expect(u).toMatchObject({ status: 'added', additions: 1 });
+  });
+
+  it('stages, commits and pushes, and says so in Activity', async () => {
+    const repo = join(dir, 'app');
+    sh(repo, 'config', 'user.name', 'Me');
+    sh(repo, 'config', 'commit.gpgsign', 'false');
+    type S = WorkingTreeStatus & { push: PushTarget | null };
+    expect((await call<S>('status', { projectId })).push).toBeNull();
+    sh(dir, 'init', '-q', '--bare', 'origin.git');
+    sh(repo, 'remote', 'add', 'origin', join(dir, 'origin.git'));
+    const seen: string[] = [];
+    k.on('*', (e) => void seen.push(e.type));
+
+    await call('stage', { projectId, paths: ['index.ts', 'todo.md'] });
+    await call('unstage', { projectId, paths: ['todo.md'] });
+    expect(await call('commitStaged', { projectId, message: 'Bump a' })).toMatchObject({ subject: 'Bump a', branch: 'main', files: 1 });
+    const s = await call<S>('status', { projectId });
+    expect(s.entries.map((e) => e.path)).toEqual(['todo.md']);
+    expect(s.push).toEqual({ branch: 'main', remote: 'origin', published: false, ahead: 2, behind: 0 });
+    await call('push', { projectId, branch: 'main', remote: 'origin' });
+    expect((await call<S>('status', { projectId })).push).toMatchObject({ published: true, ahead: 0 });
+    expect(seen).toEqual(expect.arrayContaining(['git.committed', 'git.pushed']));
   });
 
   it('shows history and commit details', async () => {

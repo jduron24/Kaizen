@@ -1,5 +1,6 @@
 /**
- * Shared by the few operations that change a repository: update.ts (merge main in) and branch.ts (create, switch).
+ * Shared by the few operations that change a repository: update.ts (merge main in), branch.ts (create, switch)
+ * and commit.ts (stage, commit, push).
  * Everything else goes through the read-only `git()` in git.ts.
  */
 import { existsSync } from 'node:fs';
@@ -22,7 +23,7 @@ export const ENV = {
   LC_ALL: 'C',
 };
 
-/** Not exported from the package: other packages get the operations in update.ts and branch.ts, never raw git. */
+/** Not exported from the package: other packages get the operations in those files, never raw git. */
 export function gitWrite(cwd: string, args: string[], timeoutMs: number): Promise<string> {
   return run('git', ['-c', 'core.quotepath=off', '-c', 'color.ui=never', '-C', cwd, ...args], { timeoutMs, env: ENV });
 }

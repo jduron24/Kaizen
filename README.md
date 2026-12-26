@@ -17,7 +17,7 @@ pnpm typecheck  # all packages
 pnpm build      # production bundles in apps/desktop/out
 ```
 
-Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g c` Changes · `g n` Notes · `g a` Agents · `g l` LLM Hub · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note. `⌘E` latest chat · `⌘1`–`⌘5` chats you messaged in the last 30 minutes (in the left bar). In a project: `⌘J` to its terminal and back. In a project's Terminal: `⌘T` new tab · `⌘W` close tab · `⌘1`–`⌘9` switch.
+Shortcuts: `⌘K` command palette · `⌘\` activity panel · `g t` Today · `g p` Projects · `g c` Changes · `g n` Notes · `g a` Agents · `g l` LLM Hub · `g ,` Settings · `⌥Space` show/hide Kaizen from anywhere · `⌘S` save note. `⌘E` latest chat · `⌘1`–`⌘5` chats you messaged in the last 30 minutes (in the left bar). In a project: `⌘J` to its terminal and back. In Changes: `⌘↵` commits. In a project's Terminal: `⌘T` new tab · `⌘W` close tab · `⌘1`–`⌘9` switch.
 
 Open Kaizen from any terminal by typing `work`. Set it up once, from the repo root:
 `mkdir -p ~/.local/bin && ln -s "$PWD/bin/work" ~/.local/bin/work` (`~/.local/bin` must be on your PATH).
@@ -35,10 +35,10 @@ packages/core         Kernel: SQLite (node:sqlite), migrations, event bus, setti
 packages/module-sdk   The module contract: defineServerModule / defineClientModule, typed clients, extension points
 packages/ui           Shared React components (Button, Card, Tabs, useQuery, ErrorBoundary, …)
 packages/llm          Claude Code / Codex CLI adapters: detection, login checks, streaming runs (subscriptions only)
-packages/git          Read-only git (allow-listed commands; `update.ts` and `branch.ts` are the exceptions) + diff/status parsers + GitHub PRs via `gh` + snapshots for undoing agent runs
+packages/git          Read-only git (allow-listed commands; `update.ts`, `branch.ts` and `commit.ts` are the exceptions) + diff/status parsers + GitHub PRs via `gh` + snapshots for undoing agent runs
 modules/today         Today dashboard
 modules/projects      Projects: register repos, git summary, create and switch branches, update a branch from main, project pages with tabs, project icons (the web app's own by default)
-modules/changes       Read-only working tree, history, branches, diffs, PRs, and a daily review of your commits
+modules/changes       Working tree with stage, commit and push; history, branches, diffs, PRs, and a daily review of your commits
 modules/llm           LLM Hub: subscriptions + plan limits, model profiles, usage, and "Ask": chats about a project that remember what was said, with a commit, PR or diff attached and your own notes beside each one, answered by Claude, Codex or one of your agents (`@name`)
 modules/agents        Agents: define once, sync to Claude Code (subagent) and Codex (skill), run them on a project (they can edit files, with review and undo)
 modules/terminal      Terminal tabs in every project, running your own shell in the project's folder (node-pty + xterm.js), with your handy commands saved above them

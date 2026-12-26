@@ -2,16 +2,24 @@ import { defineServerModule } from '@kaizen/module-sdk';
 import {
   branches,
   commitDetail,
+  commitStaged,
   listPullRequests,
   localMidnight,
   log,
   pullRequest,
+  pushBranch,
+  pushTarget,
+  stageFiles,
   status,
+  unstageFiles,
   untrackedFileDiff,
   userEmail,
   workingDiff,
   type Commit,
+  type CommitResult,
   type FileDiff,
+  type PushTarget,
+  type WorkingTreeStatus,
 } from '@kaizen/git';
 
 interface ProjectRef {
@@ -30,13 +38,13 @@ export interface DayProject {
 }
 
 /**
- * Changes: a read-only view of each project's git state. Nothing here can stage, commit,
- * checkout or push. You review here and act in your editor (or, later, through agents).
+ * Changes: each project's git state. You review here, then stage, commit and push. Only you do: these
+ * procedures are called by the Working tree view, never by an agent or chat.
  */
 export default defineServerModule({
   id: 'changes',
   name: 'Changes',
-  description: 'Read-only git: working tree, history, branches, diffs and pull requests.',
+  description: 'Review diffs, then stage, commit and push. Plus history, branches and pull requests.',
   setup(ctx) {
     async function repo(projectId: unknown): Promise<ProjectRef> {
       const p = (await ctx.invoke('projects', 'resolve', { id: projectId })) as ProjectRef;
@@ -45,8 +53,35 @@ export default defineServerModule({
     }
 
     return {
-      async status({ projectId }: { projectId: string }) {
-        return status((await repo(projectId)).path);
+      /** `push` is null when there's nowhere to push: no remote, no commits, or not on a branch. */
+      async status({ projectId }: { projectId: string }): Promise<WorkingTreeStatus & { push: PushTarget | null }> {
+        const { path } = await repo(projectId);
+        const [s, push] = await Promise.all([status(path), pushTarget(path)]);
+        return { ...s, push };
+      },
+
+      async stage({ projectId, paths }: { projectId: string; paths: string[] }): Promise<void> {
+        await stageFiles((await repo(projectId)).path, paths);
+      },
+
+      async unstage({ projectId, paths }: { projectId: string; paths: string[] }): Promise<void> {
+        await unstageFiles((await repo(projectId)).path, paths);
+      },
+
+      /** Commits what's staged, and only that. */
+      async commitStaged({ projectId, message }: { projectId: string; message: string }): Promise<CommitResult> {
+        const p = await repo(projectId);
+        const c = await commitStaged(p.path, message);
+        ctx.events.emit('git.committed', { projectId: p.id, name: p.name, branch: c.branch, hash: c.hash, subject: c.subject });
+        return c;
+      },
+
+      /** `branch` and `remote` are what the button said, so a branch switch in between can't redirect the push. */
+      async push({ projectId, branch, remote }: { projectId: string; branch: string; remote: string }): Promise<PushTarget> {
+        const p = await repo(projectId);
+        const pushed = await pushBranch(p.path, { branch, remote });
+        ctx.events.emit('git.pushed', { projectId: p.id, name: p.name, branch, remote, commits: pushed.ahead });
+        return pushed;
       },
 
       /** Diff for one working-tree file. `kind` says which side to compare. */
