@@ -15,6 +15,7 @@
     "@kaizen/agents": "workspace:*",
     "@kaizen/changes": "workspace:*",
     "@kaizen/core": "workspace:*",
+    "@kaizen/database": "workspace:*",
     "@kaizen/git": "workspace:*",
     "@kaizen/llm-hub": "workspace:*",
     "@kaizen/module-sdk": "workspace:*",
@@ -27,6 +28,7 @@
     "cmdk": "^1.1.1",
     "lucide-react": "^1.94.0",
     "node-pty": "^1.1.0",
+    "pg": "^8.16.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
