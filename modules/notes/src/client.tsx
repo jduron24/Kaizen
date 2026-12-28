@@ -9,7 +9,7 @@ import {
   type PageProps,
 } from '@kaizen/module-sdk/client';
 import { Badge, Button, Card, EmptyState, Input, Select, Spinner, relativeTime, useQuery } from '@kaizen/ui';
-import { projectsApi, type ProjectDetail, type ProjectTabProps } from '@kaizen/projects/client';
+import { projectsApi, sharedId, type ProjectDetail, type ProjectTabProps } from '@kaizen/projects/client';
 import type { NoteSummary, NoteType } from './server';
 import { notesApi as api } from './api';
 import { NoteEditor, adrLabel, typeLabel } from './editor';
@@ -198,7 +198,7 @@ function ProjectNotesTab({ project, subpath }: ProjectTabProps) {
   const { navigate, toast } = useShell();
   const base = `/projects/${project.id}/notes`;
   const noteId = subpath.split('/')[1];
-  const list = useQuery(() => api.list({ projectId: project.id, type: 'note' }), [project.id]);
+  const list = useQuery(() => api.list({ projectId: sharedId(project), type: 'note' }), [project.id]);
   useNotesEvents(list.reload);
 
   if (noteId) {
@@ -216,7 +216,7 @@ function ProjectNotesTab({ project, subpath }: ProjectTabProps) {
           variant="primary"
           size="sm"
           icon={FilePlus2}
-          onClick={() => void createNote({ projectId: project.id }, (id) => navigate(`${base}/${id}`), toast)}
+          onClick={() => void createNote({ projectId: sharedId(project) }, (id) => navigate(`${base}/${id}`), toast)}
         >
           New note
         </Button>
@@ -260,8 +260,8 @@ function ArchitectureTab({ project, subpath }: ProjectTabProps) {
   const { navigate, toast } = useShell();
   const base = `/projects/${project.id}/architecture`;
   const noteId = subpath.split('/')[1];
-  const adrs = useQuery(() => api.list({ projectId: project.id, type: 'adr' }), [project.id]);
-  const diagrams = useQuery(() => api.list({ projectId: project.id, type: 'diagram' }), [project.id]);
+  const adrs = useQuery(() => api.list({ projectId: sharedId(project), type: 'adr' }), [project.id]);
+  const diagrams = useQuery(() => api.list({ projectId: sharedId(project), type: 'diagram' }), [project.id]);
   useNotesEvents(() => {
     adrs.reload();
     diagrams.reload();
@@ -284,7 +284,7 @@ function ArchitectureTab({ project, subpath }: ProjectTabProps) {
           <h2 className="flex items-center gap-2 text-sm font-medium text-fg">
             <Workflow className="h-4 w-4 text-muted" /> Diagrams
           </h2>
-          <Button size="sm" icon={FilePlus2} onClick={() => void createNote({ projectId: project.id, type: 'diagram' }, open, toast)}>
+          <Button size="sm" icon={FilePlus2} onClick={() => void createNote({ projectId: sharedId(project), type: 'diagram' }, open, toast)}>
             New diagram
           </Button>
         </div>
@@ -304,7 +304,7 @@ function ArchitectureTab({ project, subpath }: ProjectTabProps) {
           <h2 className="flex items-center gap-2 text-sm font-medium text-fg">
             <Landmark className="h-4 w-4 text-muted" /> Decisions (ADRs)
           </h2>
-          <Button size="sm" icon={FilePlus2} onClick={() => void createNote({ projectId: project.id, type: 'adr' }, open, toast)}>
+          <Button size="sm" icon={FilePlus2} onClick={() => void createNote({ projectId: sharedId(project), type: 'adr' }, open, toast)}>
             New decision
           </Button>
         </div>
@@ -346,8 +346,8 @@ function ArchitectureTab({ project, subpath }: ProjectTabProps) {
 
 function ProjectNotesCard({ project }: { project: ProjectDetail }) {
   const { navigate } = useShell();
-  const counts = useQuery(() => api.counts({ projectId: project.id }), [project.id]);
-  const recent = useQuery(() => api.list({ projectId: project.id, limit: 5 }), [project.id]);
+  const counts = useQuery(() => api.counts({ projectId: sharedId(project) }), [project.id]);
+  const recent = useQuery(() => api.list({ projectId: sharedId(project), limit: 5 }), [project.id]);
   const c = counts.data;
   return (
     <Card title="Knowledge">

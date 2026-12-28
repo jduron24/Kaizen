@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Bot, Download, Play, Plus, RotateCcw, Save, Trash2, Upload } from 'lucide-react';
 import { defineClientModule, errorMessage, moduleClient, useCrumbs, useKaizenEvents, useShell, type PageProps } from '@kaizen/module-sdk/client';
 import { Badge, Button, Card, EmptyState, Input, Select, Spinner, Textarea, useQuery } from '@kaizen/ui';
-import { projectsApi, type ProjectDetail } from '@kaizen/projects/client';
+import { projectsApi, sharedId, type ProjectDetail } from '@kaizen/projects/client';
 import { PROVIDER_INFO } from '@kaizen/llm/types';
 import type server from './server';
 import type { AgentInput, AgentWithSync, Engine, SyncState } from './server';
@@ -542,7 +542,7 @@ function AgentsPage({ subpath }: PageProps) {
 function ProjectAgentsCard({ project }: { project: ProjectDetail }) {
   const { navigate } = useShell();
   const list = useQuery(() => api.list(), []);
-  const mine = (list.data ?? []).filter((a) => a.projectIds.length === 0 || a.projectIds.includes(project.id));
+  const mine = (list.data ?? []).filter((a) => a.projectIds.length === 0 || a.projectIds.includes(sharedId(project)));
   return (
     <Card
       title="Agents"

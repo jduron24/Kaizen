@@ -237,7 +237,7 @@ export default defineClientModule({
     },
   ],
   async dynamicCommands() {
-    const projects = await projectsApi.list({ includeArchived: false });
+    const projects = await projectsApi.list({ includeArchived: false, includeWorktrees: true });
     return projects
       .filter((p) => p.isGit)
       .flatMap((p) => [

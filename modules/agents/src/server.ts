@@ -368,7 +368,8 @@ export function createAgentsModule({ env = process.env }: { env?: NodeJS.Process
           newChat?: { title?: string };
         }): Promise<{ runId: string; chatId: string | null; provider: Engine; fellBack: boolean }> {
           const a = get(id);
-          if (a.projectIds.length && !a.projectIds.includes(projectId)) throw new Error(`${a.name} isn't set up for this project`);
+          const { parentId } = (await ctx.invoke('projects', 'resolve', { id: projectId })) as { parentId?: string | null };
+          if (a.projectIds.length && !a.projectIds.includes(parentId ?? projectId)) throw new Error(`${a.name} isn't set up for this project`);
           return (await ctx.invoke('llm', 'ask', {
             task: 'agent',
             projectId,

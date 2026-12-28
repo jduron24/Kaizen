@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKernel, type Kernel } from '@kaizen/core';
-import projects, { type Project, type ProjectDetail } from './server';
+import projects, { type Project, type ProjectDetail, type ProjectWorktree } from './server';
 
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 let dir: string;
@@ -192,5 +192,85 @@ describe('updating a branch from main', () => {
     expect(await icon()).toBeNull();
     await call('setIcon', { id, icon: { kind: 'auto' } });
     expect(await icon()).toBe(url('image/x-icon', 'ICO'));
+  });
+});
+
+describe('worktrees', () => {
+  type Family = { folder: string; worktrees: ProjectWorktree[] } | null;
+  const family = (id: string) => call<Family>('worktrees', { id });
+  const labels = async (id: string) => (await family(id))?.worktrees.map((w) => w.label);
+  const create = (id: string, name: string) => call<Project>('createWorktree', { id, branch: { kind: 'new', name, base: null } });
+
+  it('makes one next to the project, linked to it, and keeps lists to one entry per repository', async () => {
+    const repo = makeRepo('app');
+    const main = await call<Project>('add', { path: repo });
+    const w = await create(main.id, 'feat/login');
+    expect(w).toMatchObject({ name: 'app · feat/login', projectName: 'app', parentId: main.id, path: `${repo}-worktrees/feat-login`, isGit: true });
+    expect(await call('resolve', { id: w.id })).toEqual({ id: w.id, name: 'app · feat/login', path: w.path, isGit: true, parentId: main.id });
+
+    writeFileSync(join(w.path, 'new.txt'), 'x');
+    const f = await family(w.id); // the same from either folder
+    expect(f).toEqual(await family(main.id));
+    expect(f!.worktrees.map((x) => [x.id, x.label, x.main, x.changes])).toEqual([
+      [main.id, 'main', true, 0],
+      [w.id, 'feat/login', false, 1],
+    ]);
+    expect((await call<Project[]>('list')).map((p) => [p.name, p.worktrees])).toEqual([['app', 1]]);
+    expect((await call<Project[]>('list', { includeWorktrees: true })).map((p) => p.name)).toEqual(['app', 'app · feat/login']);
+
+    // From inside a worktree, and with a folder name that's taken.
+    expect((await create(w.id, 'feat-login')).path).toBe(`${repo}-worktrees/feat-login-2`);
+    await expect(create(main.id, 'feat/login')).rejects.toThrow('already a branch');
+  });
+
+  it('finds ones made in a terminal, follows their branch, and brings back one that was removed', async () => {
+    const repo = makeRepo('app');
+    const main = await call<Project>('add', { path: repo });
+    const outside = join(realpathSync(dir), 'elsewhere');
+    gitIn(repo, 'worktree', 'add', '-q', '-b', 'side', outside);
+    expect(await labels(main.id)).toEqual(['main', 'side']);
+    const { id } = (await family(main.id))!.worktrees[1]!;
+    await call('createBranch', { id, name: 'renamed', base: null });
+    expect((await call<Project>('get', { id })).name).toBe('app · renamed');
+
+    gitIn(repo, 'worktree', 'remove', outside);
+    expect(await labels(id)).toEqual(['main']);
+    expect((await call<Project[]>('list', { includeArchived: false, includeWorktrees: true })).map((p) => p.name)).toEqual(['app']);
+    expect((await call<ProjectDetail>('get', { id })).exists).toBe(false); // its chats still have a project
+    gitIn(repo, 'worktree', 'add', '-q', outside, 'renamed');
+    expect((await family(main.id))!.worktrees[1]).toMatchObject({ id, label: 'renamed' });
+  });
+
+  it('joins a worktree added as a folder to its project, or leaves it alone if that is not here', async () => {
+    const repo = makeRepo('app');
+    const outside = join(realpathSync(dir), 'elsewhere');
+    gitIn(repo, 'worktree', 'add', '-q', '-b', 'side', outside);
+    const alone = await call<Project>('add', { path: outside });
+    expect(alone).toMatchObject({ name: 'elsewhere', parentId: null });
+    expect(await family(alone.id)).toBeNull();
+    await expect(create(alone.id, 'x')).rejects.toThrow('main folder');
+    const main = await call<Project>('add', { path: repo });
+    expect((await family(alone.id))!.worktrees.map((w) => w.id)).toEqual([main.id, alone.id]);
+    expect(await call('get', { id: alone.id })).toMatchObject({ name: 'elsewhere', parentId: null }); // keeps its own notes
+
+    await call('remove', { id: alone.id });
+    expect(await call('add', { path: outside })).toMatchObject({ name: 'app · side', parentId: main.id });
+  });
+
+  it('shares the icon, and goes when the project is removed from Kaizen', async () => {
+    const repo = makeRepo('app');
+    const main = await call<Project>('add', { path: repo });
+    const w = await create(main.id, 'side');
+    const upload = 'data:image/png;base64,AAAA';
+    await call('setIcon', { id: w.id, icon: { kind: 'upload' }, upload });
+    expect(await call('icon', { id: main.id })).toBe(upload);
+    expect(await call('icon', { id: w.id })).toBe(upload);
+
+    await expect(call('remove', { id: w.id })).rejects.toThrow('git worktree remove');
+    const removed: string[] = [];
+    k.on('project.removed', (e) => removed.push((e.payload as { id: string }).id));
+    await call('remove', { id: main.id });
+    expect(removed).toEqual([w.id, main.id]);
+    expect(realpathSync(w.path)).toBe(w.path); // still on disk
   });
 });

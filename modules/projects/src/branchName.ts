@@ -7,3 +7,6 @@ export function branchNameProblem(name: string, taken: { short: string; remote: 
   const hit = taken.find((b) => b.short === name && !b.remote) ?? taken.find((b) => b.short === name);
   return hit ? (hit.remote ? 'That branch already exists on the remote. Switch to it instead.' : 'You already have a branch with that name.') : null;
 }
+
+/** The folder name for a branch's worktree: `feat/login` → `feat-login`. */
+export const worktreeFolder = (branch: string) => branch.replace(/[/\\:]+/g, '-').replace(/^[.-]+/, '') || 'worktree';

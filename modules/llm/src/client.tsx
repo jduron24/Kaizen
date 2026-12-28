@@ -310,7 +310,7 @@ export default defineClientModule({
     { id: 'llm.hub', title: 'LLM Hub: subscriptions and usage', keywords: ['claude', 'codex', 'ai', 'limits'], run: ({ navigate }) => navigate('/llm') },
   ],
   async dynamicCommands() {
-    const [projects, chats] = await Promise.all([projectsApi.list({ includeArchived: false }), api.recentChats()]);
+    const [projects, chats] = await Promise.all([projectsApi.list({ includeArchived: false, includeWorktrees: true }), api.recentChats()]);
     const open = chats.map((c) => ({
       id: `llm.chat.${c.id}`,
       title: `Chat: ${c.projectName} · ${c.title}`,

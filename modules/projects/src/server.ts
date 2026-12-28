@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
-import { basename, isAbsolute } from 'node:path';
+import { existsSync } from 'node:fs';
+import { basename, isAbsolute, join } from 'node:path';
 import { defineServerModule } from '@kaizen/module-sdk';
 import {
+  addWorktree,
   applyUpdate,
   branchList,
   canUndoUpdate,
   createBranch,
   fetchBranches,
+  listWorktrees,
   prepareUpdate,
   repoRoot,
   summarize,
@@ -21,7 +24,9 @@ import {
   type SwitchResult,
   type UpdatePlan,
   type UpdateStatus,
+  type WorktreeBranch,
 } from '@kaizen/git';
+import { worktreeFolder } from './branchName';
 import { findImages, readImage, type FoundImages } from './icon';
 
 export type ProjectStatus = 'active' | 'paused' | 'archived';
@@ -32,7 +37,14 @@ export type IconChoice = { kind: 'auto' } | { kind: 'none' } | { kind: 'upload' 
 
 export interface Project {
   id: string;
+  /** For a worktree, the main project's name and the branch: `Kaizen · feat/login`. */
   name: string;
+  /** The main project, if this is a worktree of one. Notes, saved commands and the icon belong to it. */
+  parentId: string | null;
+  /** The main project's name, without the branch. */
+  projectName: string;
+  /** Known worktrees of this project. */
+  worktrees: number;
   path: string;
   description: string;
   status: ProjectStatus;
@@ -42,6 +54,18 @@ export interface Project {
   icon: IconChoice;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A folder on a project's repository: the main one or a worktree. Each is a project of its own. */
+export interface ProjectWorktree {
+  id: string;
+  path: string;
+  branch: string | null;
+  /** The branch, or the folder's name when it isn't on one. */
+  label: string;
+  main: boolean;
+  /** Changed and untracked files. */
+  changes: number;
 }
 
 export interface ProjectDetail extends Project {
@@ -60,6 +84,7 @@ interface Row {
   is_git: number;
   /** Null for automatic, `none`, `file:<path in the project>`, or an uploaded image as a data URL. */
   icon: string | null;
+  parent_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -72,20 +97,6 @@ function iconChoice(icon: string | null): IconChoice {
 
 /** How long to trust a search for a project's own icon. */
 const ICON_SEARCH_MS = 10 * 60_000;
-
-const toProject = (r: Row): Project => ({
-  id: r.id,
-  name: r.name,
-  path: r.path,
-  description: r.description,
-  status: r.status,
-  tags: JSON.parse(r.tags) as string[],
-  pinned: r.pinned === 1,
-  isGit: r.is_git === 1,
-  icon: iconChoice(r.icon),
-  createdAt: r.created_at,
-  updatedAt: r.updated_at,
-});
 
 function text(value: unknown, field: string, max: number): string {
   if (typeof value !== 'string') throw new Error(`${field} must be a string`);
@@ -140,16 +151,80 @@ export default defineServerModule({
       `,
     },
     { id: '002-icon', up: 'ALTER TABLE projects ADD COLUMN icon TEXT;' },
+    // A worktree is a project whose name is its branch. It's archived while its folder is gone, which keeps its chats.
+    { id: '003-worktrees', up: 'ALTER TABLE projects ADD COLUMN parent_id TEXT;' },
   ],
   setup(ctx) {
     const { db } = ctx;
     const byId = db.prepare('SELECT * FROM projects WHERE id = ?');
 
-    function find(id: unknown): Project {
+    const byPath = db.prepare('SELECT * FROM projects WHERE path = ?');
+    const countWorktrees = db.prepare("SELECT COUNT(*) AS n FROM projects WHERE parent_id = ? AND status != 'archived'");
+
+    function findRow(id: unknown): Row {
       if (typeof id !== 'string') throw new Error('id must be a string');
       const row = byId.get(id) as Row | undefined;
       if (!row) throw new Error('Project not found');
-      return toProject(row);
+      return row;
+    }
+    function toProject(r: Row): Project {
+      const parent = r.parent_id ? (byId.get(r.parent_id) as Row | undefined) : undefined;
+      return {
+        id: r.id,
+        name: parent ? `${parent.name} · ${r.name}` : r.name,
+        parentId: parent?.id ?? null,
+        projectName: (parent ?? r).name,
+        worktrees: (countWorktrees.get(r.id) as { n: number }).n,
+        path: r.path,
+        description: r.description,
+        status: r.status,
+        tags: JSON.parse(r.tags) as string[],
+        pinned: r.pinned === 1,
+        isGit: r.is_git === 1,
+        icon: iconChoice((parent ?? r).icon),
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      };
+    }
+    const find = (id: unknown): Project => toProject(findRow(id));
+    /** The project itself, or the main project of a worktree. */
+    const mainOf = (id: unknown): Project => {
+      const p = find(id);
+      return p.parentId ? find(p.parentId) : p;
+    };
+    const worktreeIds = (id: string) => (db.prepare('SELECT id FROM projects WHERE parent_id = ?').all(id) as { id: string }[]).map((r) => r.id);
+
+    /** Record a worktree's folder, or bring its record up to date. */
+    function saveWorktree(main: Project, path: string, branch: string | null): Row {
+      const label = branch ?? basename(path);
+      const now = new Date().toISOString();
+      db.prepare('INSERT OR IGNORE INTO projects (id, name, path, is_git, parent_id, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)').run(randomUUID(), label, path, main.id, now, now);
+      // A worktree you added as a project before Kaizen knew about worktrees keeps its own name and notes.
+      db.prepare("UPDATE projects SET name = ?, status = 'active' WHERE path = ? AND parent_id = ? AND (name != ? OR status != 'active')").run(label, path, main.id, label);
+      return byPath.get(path) as unknown as Row;
+    }
+
+    const real = (path: string) => realpath(path).catch(() => path);
+
+    /** The main project and every folder git knows for it. Null if the main folder isn't in Kaizen. */
+    async function family(p: Project): Promise<{ main: Project; folders: { row: Row; branch: string | null }[] } | null> {
+      const from = p.parentId ? find(p.parentId) : p;
+      if (!from.isGit) return null;
+      const found = await listWorktrees(from.path).catch(() => []);
+      const first = found.find((w) => w.main);
+      const row = first && (byPath.get(await real(first.path)) as Row | undefined);
+      if (!row || row.parent_id) return null;
+      const main = toProject(row);
+      const folders = [{ row, branch: first.branch }];
+      for (const w of found) if (!w.main) folders.push({ row: saveWorktree(main, await real(w.path), w.branch), branch: w.branch });
+      const known = new Set(folders.map((f) => f.row.id));
+      for (const id of worktreeIds(main.id)) if (!known.has(id)) db.prepare("UPDATE projects SET status = 'archived' WHERE id = ?").run(id);
+      return { main, folders };
+    }
+
+    /** A worktree is named after its branch. */
+    function relabel(p: Project, branch: string) {
+      if (p.parentId) db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(branch, p.id);
     }
 
     // The last update per project, kept so Undo survives leaving the page or restarting.
@@ -165,20 +240,22 @@ export default defineServerModule({
     }
 
     const procedures = {
-      list({ includeArchived = true }: { includeArchived?: boolean } = {}): Project[] {
+      /** Worktrees are left out unless you ask, so a repository counts once. */
+      list({ includeArchived = true, includeWorktrees = false }: { includeArchived?: boolean; includeWorktrees?: boolean } = {}): Project[] {
         const rows = db
           .prepare(
             `SELECT * FROM projects ${includeArchived ? '' : "WHERE status != 'archived'"}
              ORDER BY pinned DESC, CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, name COLLATE NOCASE`,
           )
           .all() as unknown as Row[];
-        return rows.map(toProject);
+        const shown = new Set(rows.map((r) => r.id));
+        return rows.filter((r) => !r.parent_id || (includeWorktrees && shown.has(r.parent_id))).map(toProject);
       },
 
       /** Cheap lookup for other modules (no git calls). */
-      resolve({ id }: { id: string }): Pick<Project, 'id' | 'name' | 'path' | 'isGit'> {
+      resolve({ id }: { id: string }): Pick<Project, 'id' | 'name' | 'path' | 'isGit' | 'parentId'> {
         const p = find(id);
-        return { id: p.id, name: p.name, path: p.path, isGit: p.isGit };
+        return { id: p.id, name: p.name, path: p.path, isGit: p.isGit, parentId: p.parentId };
       },
 
       async get({ id }: { id: string }): Promise<ProjectDetail> {
@@ -213,23 +290,23 @@ export default defineServerModule({
           | undefined;
         if (existing) throw new Error(`"${existing.name}" is already in Kaizen`);
 
+        // A worktree of a project that's already here joins it.
+        const tree = root ? (await listWorktrees(resolved).catch(() => [])) : [];
+        const main = tree.find((w) => w.main);
+        const mainRow = main && (byPath.get(await real(main.path)) as Row | undefined);
+        if (mainRow && !mainRow.parent_id) {
+          const at = await Promise.all(tree.map(async (w) => ({ ...w, path: await real(w.path) })));
+          const project = toProject(saveWorktree(toProject(mainRow), resolved, at.find((w) => w.path === resolved)?.branch ?? null));
+          ctx.events.emit('project.added', { id: project.id, name: project.name });
+          return project;
+        }
+
         const now = new Date().toISOString();
-        const project: Project = {
-          id: randomUUID(),
-          name: name ? text(name, 'name', 120) || basename(resolved) : basename(resolved),
-          path: resolved,
-          description: '',
-          status: 'active',
-          tags: [],
-          pinned: false,
-          isGit: Boolean(root),
-          icon: { kind: 'auto' },
-          createdAt: now,
-          updatedAt: now,
-        };
+        const id = randomUUID();
         db.prepare(
           `INSERT INTO projects (id, name, path, is_git, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-        ).run(project.id, project.name, project.path, project.isGit ? 1 : 0, now, now);
+        ).run(id, name ? text(name, 'name', 120) || basename(resolved) : basename(resolved), resolved, root ? 1 : 0, now, now);
+        const project = find(id);
         ctx.events.emit('project.added', { id: project.id, name: project.name });
         return project;
       },
@@ -249,14 +326,14 @@ export default defineServerModule({
 
         db.prepare(
           `UPDATE projects SET name = ?, description = ?, status = ?, tags = ?, pinned = ?, updated_at = ? WHERE id = ?`,
-        ).run(next.name, next.description, next.status, JSON.stringify(next.tags), next.pinned ? 1 : 0, next.updatedAt, p.id);
+        ).run(p.parentId ? findRow(p.id).name : next.name, next.description, next.status, JSON.stringify(next.tags), next.pinned ? 1 : 0, next.updatedAt, p.id);
         ctx.events.emit('project.updated', { id: p.id, name: next.name });
         return next;
       },
 
       /** The project's icon as a data URL; null to show a folder. */
       async icon({ id }: { id: string }): Promise<string | null> {
-        const p = find(id);
+        const p = mainOf(id);
         const { icon } = byId.get(p.id) as unknown as Row;
         if (icon === 'none') return null;
         if (icon?.startsWith('data:')) return icon;
@@ -265,13 +342,13 @@ export default defineServerModule({
       },
 
       /** The images in the project's folder, to pick an icon from. */
-      images: ({ id }: { id: string }): Promise<FoundImages> => search(find(id), true),
+      images: ({ id }: { id: string }): Promise<FoundImages> => search(mainOf(id), true),
 
-      image: ({ id, path }: { id: string; path: string }): Promise<string> => readImage(find(id).path, text(path, 'path', 4096)),
+      image: ({ id, path }: { id: string; path: string }): Promise<string> => readImage(mainOf(id).path, text(path, 'path', 4096)),
 
       /** `upload` is a PNG data URL, needed when the choice is an upload. Nothing is written to the project's folder. */
       async setIcon({ id, icon, upload }: { id: string; icon: IconChoice; upload?: string }): Promise<true> {
-        const p = find(id);
+        const p = mainOf(id);
         let value: string | null;
         if (icon.kind === 'auto') value = null;
         else if (icon.kind === 'none') value = 'none';
@@ -284,15 +361,19 @@ export default defineServerModule({
         } else throw new Error('Invalid icon');
         db.prepare('UPDATE projects SET icon = ?, updated_at = ? WHERE id = ?').run(value, new Date().toISOString(), p.id);
         ctx.events.emit('project.updated', { id: p.id, name: p.name });
+        for (const w of worktreeIds(p.id)) ctx.events.broadcast('project.updated', { id: w });
         return true;
       },
 
       /** Removes the project from Kaizen only; files on disk are never touched. */
       remove({ id }: { id: string }): true {
         const p = find(id);
-        db.prepare('DELETE FROM projects WHERE id = ?').run(p.id);
-        searches.delete(p.id);
-        ctx.events.emit('project.removed', { id: p.id, name: p.name });
+        if (p.parentId) throw new Error('This is a worktree. Remove it with `git worktree remove` in the terminal.');
+        for (const gone of [...worktreeIds(p.id).map(find), p]) {
+          db.prepare('DELETE FROM projects WHERE id = ?').run(gone.id);
+          searches.delete(gone.id);
+          ctx.events.emit('project.removed', { id: gone.id, name: gone.name });
+        }
         return true;
       },
 
@@ -363,6 +444,7 @@ export default defineServerModule({
       async switchBranch({ id, name, remote = false }: { id: string; name: string; remote?: boolean }): Promise<SwitchResult> {
         const p = find(id);
         const r = await switchBranch(p.path, { name, remote: Boolean(remote) });
+        relabel(p, r.branch);
         ctx.events.emit('project.branch.switched', { id: p.id, name: p.name, branch: r.branch });
         return r;
       },
@@ -371,8 +453,52 @@ export default defineServerModule({
       async createBranch({ id, name, base, switchTo = true }: { id: string; name: string; base: BranchRef | null; switchTo?: boolean }): Promise<{ branch: string }> {
         const p = find(id);
         const r = await createBranch(p.path, { name, base: base && { name: base.name, remote: Boolean(base.remote) }, switchTo: Boolean(switchTo) });
+        if (switchTo) relabel(p, r.branch);
         ctx.events.emit('project.branch.created', { id: p.id, name: p.name, branch: r.branch, from: base?.name ?? null, switched: Boolean(switchTo) });
         return r;
+      },
+
+      /**
+       * Every folder on this project's repository, the main one first, including worktrees made outside Kaizen.
+       * `null` when there's nothing to switch between or add to: not a git repository, or its main folder isn't in Kaizen.
+       */
+      async worktrees({ id }: { id: string }): Promise<{ folder: string; worktrees: ProjectWorktree[] } | null> {
+        const f = await family(find(id));
+        if (!f) return null;
+        const worktrees = await Promise.all(
+          f.folders.map(async ({ row, branch }): Promise<ProjectWorktree> => ({
+            id: row.id,
+            path: row.path,
+            branch,
+            label: branch ?? basename(row.path),
+            main: row.id === f.main.id,
+            changes: (await summarize(row.path))?.changes ?? 0,
+          })),
+        );
+        return { folder: `${f.main.path}-worktrees`, worktrees };
+      },
+
+      /** Make a worktree next to the main folder, on a new or existing branch. Never pushes. */
+      async createWorktree({ id, branch: choice }: { id: string; branch: WorktreeBranch }): Promise<Project> {
+        const f = await family(find(id));
+        if (!f) throw new Error("Add the repository's main folder to Kaizen first.");
+        const { main } = f;
+        if (typeof choice?.name !== 'string' || !choice.name) throw new Error('Pick a branch');
+        const made = await addWorktree(
+          main.path,
+          choice.kind === 'new'
+            ? { kind: 'new', name: choice.name, base: choice.base && { name: choice.base.name, remote: Boolean(choice.base.remote) } }
+            : { kind: 'existing', name: choice.name, remote: Boolean(choice.remote) },
+          (branch) => {
+            const folder = join(`${main.path}-worktrees`, worktreeFolder(branch));
+            let free = folder;
+            for (let n = 2; existsSync(free); n++) free = `${folder}-${n}`;
+            return free;
+          },
+        );
+        const project = toProject(saveWorktree(main, await real(made.path), made.branch));
+        ctx.events.emit('project.worktree.created', { id: project.id, name: project.name, branch: made.branch, parentId: main.id });
+        return project;
       },
 
       getEditorApp: () => ctx.settings.get('editorApp', 'Visual Studio Code'),

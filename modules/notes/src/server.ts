@@ -354,7 +354,9 @@ export default defineServerModule({
         body,
       }: { projectId?: string | null; type?: NoteType; title?: string; body?: string }): Promise<NoteSummary> {
         if (!NOTE_TYPES.includes(type)) throw new Error('Invalid note type');
-        const folder = folderFor(projectId);
+        // A worktree's notes are kept with its main project.
+        const project = projectId === null ? null : ((await ctx.invoke('projects', 'resolve', { id: projectId }).catch(() => null)) as { parentId?: string | null } | null);
+        const folder = folderFor(project?.parentId ?? projectId);
         const now = new Date().toISOString();
         const defaultTitle = { note: 'Untitled note', adr: 'New decision', diagram: 'New diagram' }[type];
         const meta: NoteMeta = {

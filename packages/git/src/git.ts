@@ -16,6 +16,7 @@ const READ_ONLY = new Set([
   'for-each-ref',
   'config',
   'cat-file',
+  'worktree',
 ]);
 const FORBIDDEN_FLAGS = /^--(output|ext-diff|textconv|exec|upload-pack|receive-pack|add|unset|replace-all|edit|global|system)\b/;
 
@@ -26,6 +27,7 @@ export function git(cwd: string, args: string[], opts: Omit<RunOptions, 'cwd'> =
   if (sub === 'remote' && !['get-url', '-v'].includes(args[1] ?? '')) {
     return Promise.reject(new Error('Only `git remote get-url` is allowed'));
   }
+  if (sub === 'worktree' && args[1] !== 'list') return Promise.reject(new Error('Only `git worktree list` is allowed'));
   const bad = args.find((a) => FORBIDDEN_FLAGS.test(a));
   if (bad) return Promise.reject(new Error(`git flag ${bad} is not allowed`));
 

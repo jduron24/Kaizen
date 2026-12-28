@@ -40,10 +40,14 @@ import type { Project, ProjectDetail, ProjectStatus } from './server';
 import type { GitSummary } from '@kaizen/git';
 import { BranchUpdate } from './BranchUpdate';
 import { Branches } from './Branches';
+import { WorktreeSwitcher } from './Worktrees';
 import { EditableProjectIcon, ProjectIcon } from './ProjectIcon';
 import { projectsApi } from './api';
 
 export type { Project, ProjectDetail } from './server';
+
+/** Where a project's notes and saved commands live: with the main project, so its worktrees share them. */
+export const sharedId = (p: Project) => p.parentId ?? p.id;
 
 export { projectsApi } from './api';
 export { ProjectIcon } from './ProjectIcon';
@@ -118,7 +122,10 @@ function ProjectCard({ p, git }: { p: Project; git: GitSummary | null | undefine
           <span className="truncate font-medium text-fg">{p.name}</span>
           {p.pinned && <Pin className="h-3 w-3 shrink-0 text-accent" />}
         </span>
-        {p.status !== 'active' && <Badge tone={statusTone[p.status]}>{p.status}</Badge>}
+        <span className="flex shrink-0 gap-1">
+          {p.worktrees > 0 && <Badge tone="muted">{p.worktrees === 1 ? '1 worktree' : `${p.worktrees} worktrees`}</Badge>}
+          {p.status !== 'active' && <Badge tone={statusTone[p.status]}>{p.status}</Badge>}
+        </span>
       </div>
       <p className="truncate font-mono text-[11px] text-muted">{shortPath(p.path)}</p>
       {p.description && <p className="line-clamp-2 text-[13px] text-fg/80">{p.description}</p>}
@@ -239,7 +246,7 @@ function OverviewTab({ project, onChange }: { project: ProjectDetail; onChange()
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <div className="space-y-4 lg:col-span-2">
-        <Card title="About">
+        {!project.parentId && <Card title="About">
           <Textarea
             rows={3}
             value={description}
@@ -278,7 +285,7 @@ function OverviewTab({ project, onChange }: { project: ProjectDetail; onChange()
               />
             </label>
           </div>
-        </Card>
+        </Card>}
         {cards.map((c) => (
           <ErrorBoundary key={c.id} label={c.title}>
             <c.component project={project} />
@@ -323,12 +330,12 @@ function OverviewTab({ project, onChange }: { project: ProjectDetail; onChange()
             </dl>
           )}
         </Card>
-        <Card title="Danger zone">
+        {!project.parentId && <Card title="Danger zone">
           <Button variant="danger" size="sm" onClick={() => void remove()}>
             Remove from Kaizen
           </Button>
           <p className="mt-2 text-xs text-muted">Only removes it from Kaizen. Nothing on disk changes.</p>
-        </Card>
+        </Card>}
       </div>
     </div>
   );
@@ -389,14 +396,15 @@ function ProjectDetailView({ id, tabId, rest }: { id: string; tabId: string; res
           <EditableProjectIcon project={p} />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="truncate text-2xl font-semibold tracking-tight">{p.name}</h1>
-              <Badge tone={statusTone[p.status]}>{p.status}</Badge>
+              <h1 className="truncate text-2xl font-semibold tracking-tight">{p.projectName}</h1>
+              {p.parentId ? p.status === 'archived' && <Badge tone="muted">folder removed</Badge> : <Badge tone={statusTone[p.status]}>{p.status}</Badge>}
+              <WorktreeSwitcher project={p} tabId={active} />
             </div>
             <p className="mt-1 select-text truncate font-mono text-xs text-muted">{shortPath(p.path)}</p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Button
+          {!p.parentId && <Button
             variant="ghost"
             size="sm"
             icon={p.pinned ? PinOff : Pin}
@@ -407,7 +415,7 @@ function ProjectDetailView({ id, tabId, rest }: { id: string; tabId: string; res
             })}
           >
             {p.pinned ? 'Unpin' : 'Pin'}
-          </Button>
+          </Button>}
           <Button size="sm" icon={FolderOpen} onClick={act(() => api.reveal({ id: p.id }))}>
             Finder
           </Button>
@@ -438,7 +446,8 @@ function ProjectDetailView({ id, tabId, rest }: { id: string; tabId: string; res
 function ProjectsPage({ subpath }: PageProps) {
   const [, id, tabId = 'overview', ...rest] = subpath.split('/');
   if (!id) return <ProjectList />;
-  return <ProjectDetailView id={id} tabId={tabId} rest={rest.length ? `/${rest.join('/')}` : ''} />;
+  // Keyed, so nothing carries over when you switch to another worktree on the same tab.
+  return <ProjectDetailView key={id} id={id} tabId={tabId} rest={rest.length ? `/${rest.join('/')}` : ''} />;
 }
 
 // ── Widgets, settings, commands ──────────────────────────────────────────────
@@ -557,7 +566,7 @@ export default defineClientModule({
     },
   ],
   async dynamicCommands() {
-    const projects = await api.list({ includeArchived: false });
+    const projects = await api.list({ includeArchived: false, includeWorktrees: true });
     return projects.flatMap((p) => [
       {
         id: `projects.open.${p.id}`,
