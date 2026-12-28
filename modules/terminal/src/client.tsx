@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, SquareTerminal, X } from 'lucide-react';
 import { defineClientModule, errorMessage, useCrumbs, useKaizenEvents, useShell } from '@kaizen/module-sdk/client';
 import { Button, EmptyState, Spinner } from '@kaizen/ui';
-import { projectsApi, type ProjectTabProps } from '@kaizen/projects/client';
+import { projectsApi, sharedId, type ProjectTabProps } from '@kaizen/projects/client';
 import type { TerminalInfo } from './server';
 import { CommandNotes } from './commands';
 import { forgetClosed, screenFor, terminalApi as api } from './screens';
@@ -204,7 +204,7 @@ function TerminalTab({ project, subpath }: ProjectTabProps) {
   if (!tabs) return <Spinner />;
   const notes = (
     <CommandNotes
-      projectId={project.id}
+      projectId={sharedId(project)}
       onCopied={() => active && screenFor(active.id).term.focus()}
       onInsert={
         active &&
@@ -259,7 +259,7 @@ export default defineClientModule({
   icon: SquareTerminal,
   extensions: [{ point: 'project.tab', id: 'terminal', title: 'Terminal', order: 7, component: TerminalTab }],
   async dynamicCommands() {
-    const [projects, open] = await Promise.all([projectsApi.list({ includeArchived: false }), api.list()]);
+    const [projects, open] = await Promise.all([projectsApi.list({ includeArchived: false, includeWorktrees: true }), api.list()]);
     return projects.flatMap((p) => {
       const terminals = open.filter((t) => t.projectId === p.id);
       return [

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefO
 import { Bot, MessageSquarePlus, Pencil, Send, Sparkles, SquareTerminal, Trash2 } from 'lucide-react';
 import { errorMessage, useCrumbs, useKaizenEvents, useShell } from '@kaizen/module-sdk/client';
 import { Badge, Button, EmptyState, Input, Select, Spinner, Textarea, relativeTime, useQuery } from '@kaizen/ui';
-import type { ProjectTabProps } from '@kaizen/projects/client';
+import { sharedId, type ProjectTabProps } from '@kaizen/projects/client';
 import type { ProviderId } from '@kaizen/llm/types';
 import type { AskContext, ChatSummary, Task } from './server';
 import { mentionAt, parseMention, suggestAgent, type ChatAgent } from './mention';
@@ -61,6 +61,7 @@ const drafts = new Map<string, string>();
 /** The question box. Sends to `chat`, starts a new chat, or (with neither) asks a one-off question. */
 export function AskComposer({
   projectId,
+  agentsFrom,
   context,
   chat,
   newChat,
@@ -68,6 +69,8 @@ export function AskComposer({
   autoFocus,
 }: {
   projectId?: string;
+  /** The project whose agents can answer, if it isn't `projectId`: a worktree uses its main project's. */
+  agentsFrom?: string;
   context: AskContext | null;
   chat?: ChatSummary;
   newChat?: { title: string };
@@ -95,7 +98,7 @@ export function AskComposer({
   const waiting = chat?.running ?? false;
   const connected = (providers.data ?? []).filter((p) => p.installed && p.auth.loggedIn);
 
-  const agents = useAgents(projectId);
+  const agents = useAgents(agentsFrom ?? projectId);
   const typed = parseMention(prompt, agents);
   const pickedAgent = agents.find((a) => picked === `agent:${a.id}`) ?? null;
   const agent = typed.agent ?? pickedAgent;
@@ -420,6 +423,7 @@ function ChatView({
         </div>
         <AskComposer
           projectId={project.id}
+          agentsFrom={sharedId(project)}
           chat={c}
           context={context}
           autoFocus
@@ -518,7 +522,7 @@ function NewChat({ project, context, contextPath, chats }: { project: ProjectTab
         )}
         <Input className="w-72" aria-label="Chat name" maxLength={100} placeholder="Name this chat (optional)" value={title} onChange={(e) => setTitle(e.target.value)} />
       </div>
-      <AskComposer projectId={project.id} context={context} newChat={{ title }} autoFocus onStarted={({ chatId }) => navigate(`${base}/chat/${chatId}`)} />
+      <AskComposer projectId={project.id} agentsFrom={sharedId(project)} context={context} newChat={{ title }} autoFocus onStarted={({ chatId }) => navigate(`${base}/chat/${chatId}`)} />
       {!context && (
         <div className="flex flex-wrap gap-2 text-xs text-muted">
           Include:

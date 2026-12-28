@@ -1,6 +1,6 @@
 /**
  * Shared by the few operations that change a repository: update.ts (merge main in), branch.ts (create, switch)
- * and commit.ts (stage, commit, push).
+ * and commit.ts (stage, commit, push) and worktree.ts (add a worktree).
  * Everything else goes through the read-only `git()` in git.ts.
  */
 import { existsSync } from 'node:fs';

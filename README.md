@@ -35,9 +35,9 @@ packages/core         Kernel: SQLite (node:sqlite), migrations, event bus, setti
 packages/module-sdk   The module contract: defineServerModule / defineClientModule, typed clients, extension points
 packages/ui           Shared React components (Button, Card, Tabs, useQuery, ErrorBoundary, …)
 packages/llm          Claude Code / Codex CLI adapters: detection, login checks, streaming runs (subscriptions only)
-packages/git          Read-only git (allow-listed commands; `update.ts`, `branch.ts` and `commit.ts` are the exceptions) + diff/status parsers + GitHub PRs via `gh` + snapshots for undoing agent runs
+packages/git          Read-only git (allow-listed commands; `update.ts`, `branch.ts`, `commit.ts` and `worktree.ts` are the exceptions) + diff/status parsers + GitHub PRs via `gh` + snapshots for undoing agent runs
 modules/today         Today dashboard
-modules/projects      Projects: register repos, git summary, create and switch branches, update a branch from main, project pages with tabs, project icons (the web app's own by default)
+modules/projects      Projects: register repos, git summary, create and switch branches, worktrees with their own chats and terminals, update a branch from main, project pages with tabs, project icons (the web app's own by default)
 modules/changes       Working tree with stage, commit and push; history, branches, diffs, PRs, and a daily review of your commits
 modules/llm           LLM Hub: subscriptions + plan limits, model profiles, usage, and "Ask": chats about a project that remember what was said, with a commit, PR or diff attached and your own notes beside each one, answered by Claude, Codex or one of your agents (`@name`)
 modules/agents        Agents: define once, sync to Claude Code (subagent) and Codex (skill), run them on a project (they can edit files, with review and undo)

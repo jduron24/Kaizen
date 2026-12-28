@@ -133,48 +133,61 @@ export async function switchBranch(path: string, to: BranchRef): Promise<SwitchR
       if ((await currentBranch(root)) !== to.name) await gitSwitch(root, to.name, [to.name]);
       return { branch: to.name, stale: false };
     }
-    const from = splitRemote(to.name, await remotes(root));
-    if (!from) throw new Error(`There is no remote for ${to.name}.`);
-    if (await resolveRef(root, `refs/heads/${from.short}`)) throw new Error(`You already have a local branch called ${from.short}. Switch to that one.`);
-    const stale = await fetchBranch(root, from.remote, from.short).then(
-      () => false,
-      () => true,
-    );
-    if (!(await resolveRef(root, ref))) throw new Error(`There is no branch called ${to.name}.`);
-    await gitSwitch(root, from.short, ['--track', '-c', from.short, ref]);
-    return { branch: from.short, stale };
+    const { short, stale } = await remoteBranch(root, to.name);
+    await gitSwitch(root, short, ['--track', '-c', short, ref]);
+    return { branch: short, stale };
   });
+}
+
+/** Get a remote branch ready to be copied to a local one of the same name. */
+export async function remoteBranch(root: string, name: string): Promise<{ short: string; ref: string; stale: boolean }> {
+  const ref = refOf({ name, remote: true });
+  const from = splitRemote(name, await remotes(root));
+  if (!from) throw new Error(`There is no remote for ${name}.`);
+  if (await resolveRef(root, `refs/heads/${from.short}`)) throw new Error(`You already have a local branch called ${from.short}. Pick that one.`);
+  const stale = await fetchBranch(root, from.remote, from.short).then(
+    () => false,
+    () => true,
+  );
+  if (!(await resolveRef(root, ref))) throw new Error(`There is no branch called ${name}.`);
+  return { short: from.short, ref, stale };
+}
+
+/** Check that `name` is free, and find the commit it would start from. */
+export async function newBranchStart(root: string, rawName: string, base: BranchRef | null): Promise<{ name: string; start: string }> {
+  const name = assertName(rawName);
+  const ref = base ? refOf(base) : 'HEAD';
+  await gitWrite(root, ['check-ref-format', '--branch', name], 10_000).catch(() => {
+    throw new Error(INVALID_NAME);
+  });
+  if (await resolveRef(root, `refs/heads/${name}`)) throw new Error(`There is already a branch called ${name}.`);
+  const known = await remotes(root);
+  for (const r of known) {
+    if (await resolveRef(root, `refs/remotes/${r}/${name}`)) throw new Error(`${name} already exists on ${r}. Switch to it instead, or pick another name.`);
+  }
+  if (base?.remote) {
+    const from = splitRemote(base.name, known);
+    if (!from) throw new Error(`There is no remote for ${base.name}.`);
+    await fetchBranch(root, from.remote, from.short).catch((err: Error) => {
+      throw new Error(`${err.message} To work offline, base it on a local branch.`);
+    });
+  }
+  // Pin the commit, so nothing is left for git to guess.
+  const start = await resolveRef(root, ref);
+  if (!start) throw new Error(base ? `There is no branch called ${base.name}.` : 'This repository has no commits yet.');
+  return { name, start };
 }
 
 /** Create a branch from `base` (null: the commit you're on). A remote base is fetched first. It tracks nothing until you push it. */
 export async function createBranch(path: string, opts: { name: string; base: BranchRef | null; switchTo: boolean }): Promise<{ branch: string }> {
   const root = await rootOf(path);
-  const name = assertName(opts.name);
   const { base, switchTo } = opts;
-  const ref = base ? refOf(base) : 'HEAD';
   return exclusive(root, async () => {
     if (switchTo) {
       await assertCanSwitch(root);
       if (base) await assertNothingStranded(root);
     }
-    await gitWrite(root, ['check-ref-format', '--branch', name], 10_000).catch(() => {
-      throw new Error(INVALID_NAME);
-    });
-    if (await resolveRef(root, `refs/heads/${name}`)) throw new Error(`There is already a branch called ${name}.`);
-    const known = await remotes(root);
-    for (const r of known) {
-      if (await resolveRef(root, `refs/remotes/${r}/${name}`)) throw new Error(`${name} already exists on ${r}. Switch to it instead, or pick another name.`);
-    }
-    if (base?.remote) {
-      const from = splitRemote(base.name, known);
-      if (!from) throw new Error(`There is no remote for ${base.name}.`);
-      await fetchBranch(root, from.remote, from.short).catch((err: Error) => {
-        throw new Error(`${err.message} To work offline, base it on a local branch.`);
-      });
-    }
-    // Pin the commit, so nothing is left for git to guess.
-    const start = await resolveRef(root, ref);
-    if (!start) throw new Error(base ? `There is no branch called ${base.name}.` : 'This repository has no commits yet.');
+    const { name, start } = await newBranchStart(root, opts.name, base);
     if (switchTo) await gitSwitch(root, name, ['--no-track', '-c', name, start]);
     else await gitWrite(root, ['branch', '--no-track', name, start], 30_000);
     return { branch: name };
