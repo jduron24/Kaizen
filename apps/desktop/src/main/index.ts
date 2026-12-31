@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import { createKernel, type Kernel } from '@kaizen/core';
 import { IPC, type InvokeResult, type KaizenEvent } from '@kaizen/module-sdk';
 import projects from '@kaizen/projects/server';
@@ -91,6 +91,52 @@ function toggleWindow() {
   else showWindow();
 }
 
+let confirmingQuit = false;
+
+async function confirmQuit() {
+  if (confirmingQuit) return;
+  confirmingQuit = true;
+  try {
+    const { response } = await dialog.showMessageBox({
+      type: 'question',
+      message: 'Quit Kaizen?',
+      detail: 'To keep it running in the menu bar, cancel and close the window with ⌘W instead.',
+      buttons: ['Cancel', 'Quit'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (response === 1) app.quit();
+  } finally {
+    confirmingQuit = false;
+  }
+}
+
+function createAppMenu() {
+  if (process.platform !== 'darwin') return;
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: 'Kaizen',
+        submenu: [
+          { role: 'about' },
+          { type: 'separator' },
+          { role: 'services' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { label: 'Quit Kaizen', accelerator: 'Command+Q', click: () => void confirmQuit() },
+        ],
+      },
+      { role: 'fileMenu' },
+      { role: 'editMenu' },
+      { role: 'viewMenu' },
+      { role: 'windowMenu' },
+    ]),
+  );
+}
+
 function createTray() {
   tray = new Tray(nativeImage.createEmpty());
   if (process.platform === 'darwin') tray.setTitle('改');
@@ -139,6 +185,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     registerIpc(kernel);
 
+    createAppMenu();
     win = createWindow();
     createTray();
     hotkeyRegistered = globalShortcut.register(DEFAULT_HOTKEY, toggleWindow);
